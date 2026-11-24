@@ -8,8 +8,8 @@
     <RootNamespace>RabbitMQ.ClientKit</RootNamespace>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <PackageId>RabbitMQ.ClientKit</PackageId>
-    <Version>2.0.0</Version>
-    <PackageVersion>2.0.0</PackageVersion>
+    <Version>2.1.0</Version>
+    <PackageVersion>2.1.0</PackageVersion>
     <Authors>Colin Campbell</Authors>
     <PackageProjectUrl>https://github.com/HuNtR-RSA/RabbitMQ.ClientKit</PackageProjectUrl>
     <RepositoryUrl>https://github.com/HuNtR-RSA/RabbitMQ.ClientKit</RepositoryUrl>
@@ -20,7 +20,7 @@
     <Description>RabbitMQ client toolkit for typed publishing, consuming, serialization, and pluggable channel management.</Description>
     <PackageTags>rabbitmq;amqp;messaging;client;toolkit</PackageTags>
     <PackageReadmeFile>README.md</PackageReadmeFile>
-    <PackageReleaseNotes>AMQP 1.0 delayed retry via DelayRetryAsync (x-opt-delivery-time) on quorum queues. Requires RabbitMQ 4.3+ and an AMQP 1.0 consumer.</PackageReleaseNotes>
+    <PackageReleaseNotes>AMQP 1.0 delayed publishing (RabbitMQ 4.4+) and delayed retry (RabbitMQ 4.3+) via x-opt-delivery-time on quorum queues.</PackageReleaseNotes>
   </PropertyGroup>
 
   <ItemGroup>

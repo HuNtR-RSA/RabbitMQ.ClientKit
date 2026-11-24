@@ -425,6 +425,8 @@ internal sealed class RabbitMqPublishOptionsModel
 
     public bool Mandatory { get; set; }
 
+    public TimeSpan? Delay { get; set; }
+
     public RabbitMqMessagePropertiesModel? Properties { get; set; }
 
     public RabbitMqTopologyOptionsModel? Topology { get; set; }
@@ -440,6 +442,7 @@ internal sealed class RabbitMqPublishOptionsModel
             RoutingKey = RoutingKey,
             QueueName = QueueName,
             Mandatory = Mandatory,
+            Delay = Delay,
             Properties = Properties?.ToOptions(),
             Topology = Topology?.ToOptions(),
             PublisherConfirms = PublisherConfirms,

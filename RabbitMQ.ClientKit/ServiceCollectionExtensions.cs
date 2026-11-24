@@ -42,7 +42,8 @@ public static class ServiceCollectionExtensions
                 new RabbitMqPublisher
                 (
                     sp.GetRequiredService<IRabbitMqProducerChannelProvider>(),
-                    sp.GetRequiredService<IRabbitMqSerializer>()
+                    sp.GetRequiredService<IRabbitMqSerializer>(),
+                    sp.GetRequiredService<IRabbitMqAmqp10ConnectionManager>()
                 )
         );
         services.TryAddSingleton<RabbitMqConsumer>
@@ -118,7 +119,8 @@ public static class ServiceCollectionExtensions
                 new RabbitMqPublisher
                 (
                     sp.GetRequiredKeyedService<IRabbitMqProducerChannelProvider>(key),
-                    sp.GetRequiredKeyedService<IRabbitMqSerializer>(key)
+                    sp.GetRequiredKeyedService<IRabbitMqSerializer>(key),
+                    sp.GetRequiredKeyedService<IRabbitMqAmqp10ConnectionManager>(key)
                 )
         );
         services.AddKeyedSingleton<RabbitMqConsumer>

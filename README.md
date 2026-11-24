@@ -74,6 +74,34 @@ await using var subscription = await client.SubscribeAsync<dynamic>
 );
 ```
 
+## Delayed publishing
+
+Set `Delay` to publish a message with RabbitMQ's AMQP 1.0 `x-opt-delivery-time` annotation. No delayed-message exchange plugin is required. This requires RabbitMQ 4.4+ and a quorum destination queue. RabbitMQ 4.3 supports this annotation for delayed retries, but ignores it on initial publication.
+
+```csharp
+await client.PublishAsync
+(
+    new { OrderId = 42, Status = "Created" },
+    new RabbitMqPublishOptions
+    {
+        QueueName = "orders.created",
+        Delay = TimeSpan.FromMinutes(5),
+        PublisherConfirms = true,
+        Topology = new RabbitMqTopologyOptions
+        {
+            Queue = new RabbitMqQueueOptions
+            {
+                Name = "orders.created"
+            }
+        }
+    }
+);
+```
+
+When `Delay` is used, the toolkit automatically adds `x-queue-type=quorum` to the primary `Topology.Queue` declaration, and to an exact `QueueName` match in `Topology.Queues`. It rejects explicitly configured non-quorum or non-durable destination queues. Auxiliary queues are unchanged. For an existing queue, no declaration occurs, so the queue must already be a durable quorum queue; RabbitMQ cannot change an existing queue type.
+
+`Delay` applies to single and batch publishes. The toolkit uses a dedicated AMQP 1.0 publisher and preserves supported AMQP properties and application headers. This is separate from `DelayRetryAsync`: delayed publishing delays a **new publication**, while `DelayRetryAsync` holds and later redelivers the **same consumed message** using the same broker annotation.
+
 ## Batch publishing and publisher confirms
 
 RabbitMQ.Client v7+ establishes publisher confirmations at channel creation (`CreateChannelOptions`). `RabbitMQ.ClientKit` enables confirm tracking on publisher channels with a configurable timeout (default 30s).
@@ -181,7 +209,9 @@ This requires:
 - an **AMQP 1.0** consumer (`RabbitMqConsumerProtocol.Amqp10`)
 - a **quorum** queue (`x-queue-type=quorum`)
 
-Classic queues cannot apply a modified annotation. `RabbitMQ.Client` 7.2.2 AMQP 0-9-1 `BasicNackAsync` cannot carry `x-opt-delivery-time`; calling `DelayRetryAsync` on an AMQP 0-9-1 delivery handle throws `InvalidOperationException`. Putting `x-opt-delivery-time` on `RabbitMqMessageProperties.Headers` and republishing creates a different message and will not hold the original.
+Classic queues cannot apply a modified annotation. On RabbitMQ 4.x, the modified outcome is accepted but the classic queue redelivers immediately, effectively creating a tight retry loop. If the consumer topology explicitly declares a non-quorum `x-queue-type`, the toolkit throws `InvalidOperationException` from `DelayRetryAsync` before settlement. If no topology is supplied, the queue type is unknown to the toolkit and an explicitly pre-existing quorum queue remains the caller's responsibility.
+
+`RabbitMQ.Client` 7.2.2 AMQP 0-9-1 `BasicNackAsync` cannot carry `x-opt-delivery-time`; calling `DelayRetryAsync` on an AMQP 0-9-1 delivery handle throws `InvalidOperationException`. Putting `x-opt-delivery-time` on `RabbitMqMessageProperties.Headers` and republishing creates a different message and will not hold the original.
 
 One TCP connection speaks one protocol, so AMQP 1.0 subscriptions use a dedicated connection. Quorum declaration stays on `RabbitMqQueueOptions.Arguments`. Explicit `DelayRetryAsync` does not require `x-delayed-retry-type`. Set `deliveryFailed: true` to increment the quorum delivery count.
 

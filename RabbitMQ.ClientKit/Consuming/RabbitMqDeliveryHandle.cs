@@ -85,6 +85,7 @@ public sealed class RabbitMqDeliveryHandle
 
     private async Task PublishCoreAsync(ReadOnlyMemory<byte> body, RabbitMqPublishOptions options, CancellationToken cancellationToken)
     {
+        ThrowIfDelayed(options);
         await InitializeTopologyAsync(options, cancellationToken);
 
         var properties = options.Properties?.ToBasicProperties() ?? new BasicProperties { Persistent = true };
@@ -110,6 +111,7 @@ public sealed class RabbitMqDeliveryHandle
         RabbitMqPublishOptions options,
         CancellationToken cancellationToken)
     {
+        ThrowIfDelayed(options);
         var replacementAttempted = false;
         var replacementConfirmed = false;
 
@@ -169,4 +171,13 @@ public sealed class RabbitMqDeliveryHandle
         => options.Topology is null
             ? Task.CompletedTask
             : RabbitMqTopologyInitializer.InitializeAsync(_channel, options.Topology, cancellationToken);
+
+    private static void ThrowIfDelayed(RabbitMqPublishOptions options)
+    {
+        if (options.Delay.HasValue)
+        {
+            throw new InvalidOperationException(
+                "Delayed replacement publishing requires RabbitMqClient.PublishAsync with an AMQP 1.0 connection.");
+        }
+    }
 }

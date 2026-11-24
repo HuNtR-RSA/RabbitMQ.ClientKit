@@ -31,6 +31,13 @@ public sealed class RabbitMqPublishOptions
     public RabbitMqMessageProperties? Properties { get; init; }
 
     /// <summary>
+    /// Gets the delay before a published message becomes available for delivery.
+    /// Delayed publishing uses AMQP 1.0 and RabbitMQ's
+    /// <c>x-opt-delivery-time</c> message annotation on a quorum queue.
+    /// </summary>
+    public TimeSpan? Delay { get; init; }
+
+    /// <summary>
     /// Gets the topology that should be declared before publishing.
     /// </summary>
     public RabbitMqTopologyOptions? Topology { get; init; }
@@ -65,5 +72,11 @@ public sealed class RabbitMqPublishOptions
         {
             throw new InvalidOperationException("Publishing requires an exchange, a routing key, or a queue name.");
         }
+
+        if (Delay < TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(Delay), Delay, "Publish delay cannot be negative.");
+        }
     }
+
 }

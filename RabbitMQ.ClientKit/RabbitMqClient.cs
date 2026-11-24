@@ -34,7 +34,7 @@ public sealed class RabbitMqClient : IAsyncDisposable
         _producerChannelProvider = new TransientProducerChannelProvider(_connectionManager);
         _consumerChannelProvider = new TransientConsumerChannelProvider(_connectionManager);
 
-        Publisher = new RabbitMqPublisher(_producerChannelProvider, serializer1);
+        Publisher = new RabbitMqPublisher(_producerChannelProvider, serializer1, _amqp10ConnectionManager);
         Consumer = new RabbitMqConsumer(_consumerChannelProvider, serializer1, _amqp10ConnectionManager);
         _ownsDependencies = true;
     }
@@ -64,7 +64,7 @@ public sealed class RabbitMqClient : IAsyncDisposable
         _consumerChannelProvider = consumerChannelProvider ?? throw new ArgumentNullException(nameof(consumerChannelProvider));
         _amqp10ConnectionManager = amqp10ConnectionManager;
 
-        Publisher = new RabbitMqPublisher(_producerChannelProvider, serializer1);
+        Publisher = new RabbitMqPublisher(_producerChannelProvider, serializer1, _amqp10ConnectionManager);
         Consumer = new RabbitMqConsumer(_consumerChannelProvider, serializer1, _amqp10ConnectionManager);
         _ownsDependencies = ownsDependencies;
     }

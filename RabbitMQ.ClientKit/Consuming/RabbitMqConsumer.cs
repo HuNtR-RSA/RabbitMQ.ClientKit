@@ -81,14 +81,14 @@ public sealed class RabbitMqConsumer
 
             var consumerTag = await channel.BasicConsumeAsync
             (
-                    options.QueueName,
-                    options.AutoAck,
-                    options.ConsumerTag,
-                    options.NoLocal,
-                    options.Exclusive,
-                    options.Arguments,
-                    consumer,
-                    cancellationToken
+                options.QueueName,
+                options.AutoAck,
+                options.ConsumerTag,
+                options.NoLocal,
+                options.Exclusive,
+                options.Arguments,
+                consumer,
+                cancellationToken
             );
 
             return new RabbitMqConsumerSubscription(lease, channel, consumerTag, subscriptionCts);
@@ -134,8 +134,10 @@ public sealed class RabbitMqConsumer
                 builder = builder.InitialCredits(options.PrefetchCount);
             }
 
-            builder = builder.SettleStrategy(
-                options.AutoAck ? ConsumerSettleStrategy.PreSettled : ConsumerSettleStrategy.ExplicitSettle);
+            builder = builder.SettleStrategy
+            (
+                options.AutoAck ? ConsumerSettleStrategy.PreSettled : ConsumerSettleStrategy.ExplicitSettle
+            );
 
             var consumer = await builder.BuildAndStartAsync(cancellationToken);
             return new RabbitMqConsumerSubscription(new Amqp10ConsumerSession(consumer, subscriptionCts));
@@ -214,7 +216,7 @@ public sealed class RabbitMqConsumer
         var body = ReadBody(message);
         var delivery = options.AutoAck
             ? null
-            : new RabbitMqAmqp10DeliveryHandle(context);
+            : new RabbitMqAmqp10DeliveryHandle(context, ResolveDelayedRetrySupport(options));
         try
         {
             var payload = _serializer.Deserialize<T>(body);
@@ -235,16 +237,18 @@ public sealed class RabbitMqConsumer
         }
         catch
         {
-            if (!options.AutoAck && !(delivery?.IsSettled ?? false))
+            if (options.AutoAck || (delivery?.IsSettled ?? false))
             {
-                if (options.RequeueOnFailure)
-                {
-                    context.Requeue();
-                }
-                else
-                {
-                    context.Discard();
-                }
+                throw;
+            }
+
+            if (options.RequeueOnFailure)
+            {
+                context.Requeue();
+            }
+            else
+            {
+                context.Discard();
             }
 
             throw;
@@ -291,6 +295,20 @@ public sealed class RabbitMqConsumer
             RabbitMqConsumeDisposition.Handled => Task.CompletedTask,
             _ => throw new ArgumentOutOfRangeException(nameof(result), result.Disposition, "Unknown consume disposition.")
         };
+
+    private static bool? ResolveDelayedRetrySupport(RabbitMqConsumerOptions options)
+    {
+        var queue = options.Topology?.Queue?.Name == options.QueueName
+            ? options.Topology.Queue
+            : options.Topology?.Queues.FirstOrDefault(candidate => candidate.Name == options.QueueName);
+
+        if (queue?.Arguments?.TryGetValue("x-queue-type", out var queueType) is not true)
+        {
+            return null;
+        }
+
+        return string.Equals(queueType?.ToString(), "quorum", StringComparison.Ordinal);
+    }
 
     private static RabbitMqMessageContext CreateMessageContext(BasicDeliverEventArgs args)
     {

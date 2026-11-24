@@ -194,6 +194,7 @@ public sealed class ServiceCollectionExtensionsTests
                 ["RabbitMq:Producers:0:Publish:QueueName"] = "orders.created",
                 ["RabbitMq:Producers:0:Publish:PublisherConfirms"] = "true",
                 ["RabbitMq:Producers:0:Publish:ConfirmTimeout"] = "00:00:15",
+                ["RabbitMq:Producers:0:Publish:Delay"] = "00:00:05",
                 ["RabbitMq:Producers:0:Publish:Topology:Queues:0:Name"] = "orders.failed",
                 ["RabbitMq:Producers:0:Publish:Topology:Queues:1:Name"] = "orders.invalid",
                 ["RabbitMq:Producers:1:Name"] = "billing-charged",
@@ -227,6 +228,7 @@ public sealed class ServiceCollectionExtensionsTests
         Assert.Equal("orders.created", registry.GetRequiredProducer("orders-created").Options.QueueName);
         Assert.True(registry.GetRequiredProducer("orders-created").Options.PublisherConfirms);
         Assert.Equal(TimeSpan.FromSeconds(15), registry.GetRequiredProducer("orders-created").Options.ConfirmTimeout);
+        Assert.Equal(TimeSpan.FromSeconds(5), registry.GetRequiredProducer("orders-created").Options.Delay);
         Assert.Equal(2, registry.GetRequiredProducer("orders-created").Options.Topology?.Queues.Count);
         Assert.Equal("billing", registry.GetRequiredProducer("billing-charged").ConnectionName);
         Assert.Equal("billing-worker-channel", registry.GetRequiredConsumer("billing-worker").Options.ConsumerName);

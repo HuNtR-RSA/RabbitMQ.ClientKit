@@ -19,6 +19,20 @@ public sealed class RabbitMqAmqp10DeliveryHandleTests
     }
 
     [Fact]
+    public async Task DelayRetryAsync_OnKnownNonQuorumQueue_ThrowsWithoutSettlement()
+    {
+        var context = Substitute.For<IContext>();
+        var handle = new RabbitMqAmqp10DeliveryHandle(context, supportsDelayedRetry: false);
+
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            handle.DelayRetryAsync(TimeSpan.FromSeconds(2), deliveryFailed: true));
+
+        Assert.Contains("quorum", exception.Message);
+        Assert.False(handle.IsSettled);
+        context.DidNotReceive().DelayedRetry(Arg.Any<TimeSpan>(), Arg.Any<bool>());
+    }
+
+    [Fact]
     public async Task RequeueAsync_CallsContextRequeueWithCopiedAnnotations()
     {
         var context = Substitute.For<IContext>();
