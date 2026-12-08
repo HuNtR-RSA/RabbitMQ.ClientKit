@@ -76,7 +76,7 @@ await using var subscription = await client.SubscribeAsync<dynamic>
 
 ## Delayed publishing
 
-Set `Delay` to publish a message with RabbitMQ's AMQP 1.0 `x-opt-delivery-time` annotation. No delayed-message exchange plugin is required. This requires RabbitMQ 4.4+ and a quorum destination queue. RabbitMQ 4.3 supports this annotation for delayed retries, but ignores it on initial publication.
+Set `Delay` for a relative delay or `DeliverAt` for an absolute delivery time. These publish the message with RabbitMQ's AMQP 1.0 `x-opt-delivery-time` annotation. When both are set, `Delay` takes precedence. No delayed-message exchange plugin is required. This requires RabbitMQ 4.4+ and a quorum destination queue. RabbitMQ 4.3 supports this annotation for delayed retries, but ignores it on initial publication.
 
 ```csharp
 await client.PublishAsync

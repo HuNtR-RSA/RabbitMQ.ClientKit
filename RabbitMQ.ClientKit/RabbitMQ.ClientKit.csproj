@@ -8,8 +8,8 @@
     <RootNamespace>RabbitMQ.ClientKit</RootNamespace>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <PackageId>RabbitMQ.ClientKit</PackageId>
-    <Version>2.1.0</Version>
-    <PackageVersion>2.1.0</PackageVersion>
+    <Version>2.2.0</Version>
+    <PackageVersion>2.2.0</PackageVersion>
     <Authors>Colin Campbell</Authors>
     <PackageProjectUrl>https://github.com/HuNtR-RSA/RabbitMQ.ClientKit</PackageProjectUrl>
     <RepositoryUrl>https://github.com/HuNtR-RSA/RabbitMQ.ClientKit</RepositoryUrl>
@@ -20,7 +20,7 @@
     <Description>RabbitMQ client toolkit for typed publishing, consuming, serialization, and pluggable channel management.</Description>
     <PackageTags>rabbitmq;amqp;messaging;client;toolkit</PackageTags>
     <PackageReadmeFile>README.md</PackageReadmeFile>
-    <PackageReleaseNotes>AMQP 1.0 delayed publishing (RabbitMQ 4.4+) and delayed retry (RabbitMQ 4.3+) via x-opt-delivery-time on quorum queues.</PackageReleaseNotes>
+    <PackageReleaseNotes>Add DeliverAt absolute scheduling for AMQP 1.0 delayed publishing on quorum queues, while preserving Delay precedence when both are supplied.</PackageReleaseNotes>
   </PropertyGroup>
 
   <ItemGroup>

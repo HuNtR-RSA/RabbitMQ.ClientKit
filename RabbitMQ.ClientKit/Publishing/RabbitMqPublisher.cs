@@ -48,7 +48,7 @@ public sealed class RabbitMqPublisher
     {
         ValidateOptions(options);
 
-        if (options.Delay.HasValue)
+        if (options.HasScheduledDelivery)
         {
             await PublishDelayedAsync(_serializer.Serialize(message), _serializer.ContentType, options, cancellationToken);
             return;
@@ -60,9 +60,9 @@ public sealed class RabbitMqPublisher
             options.ConfirmTimeout,
             cancellationToken
         );
-        
+
         await InitializeTopologyAsync(lease.Channel, options, cancellationToken);
-        
+
         await PublishCoreAsync
         (
             lease.Channel,
@@ -83,7 +83,7 @@ public sealed class RabbitMqPublisher
     {
         ValidateOptions(options);
 
-        if (options.Delay.HasValue)
+        if (options.HasScheduledDelivery)
         {
             await PublishDelayedAsync(body, null, options, cancellationToken);
             return;
@@ -93,9 +93,9 @@ public sealed class RabbitMqPublisher
             options.PublisherConfirms,
             options.ConfirmTimeout,
             cancellationToken);
-        
+
         await InitializeTopologyAsync(lease.Channel, options, cancellationToken);
-        
+
         await PublishCoreAsync
         (
             lease.Channel,
@@ -118,7 +118,7 @@ public sealed class RabbitMqPublisher
         ArgumentNullException.ThrowIfNull(messages);
         ValidateOptions(options);
 
-        if (options.Delay.HasValue)
+        if (options.HasScheduledDelivery)
         {
             return await PublishDelayedBatchAsync(
                 messages,
@@ -202,7 +202,7 @@ public sealed class RabbitMqPublisher
         ArgumentNullException.ThrowIfNull(messages);
         ValidateOptions(options);
 
-        if (options.Delay.HasValue)
+        if (options.HasScheduledDelivery)
         {
             return await PublishDelayedBatchAsync(messages, body => body, null, options, cancellationToken);
         }
@@ -502,7 +502,7 @@ public sealed class RabbitMqPublisher
     {
         foreach (var key in new[] { "version", "rabbitmq.version", "rabbitmq_version" })
         {
-            if (properties.TryGetValue(key, out var value) && value is not null)
+            if (properties.TryGetValue(key, out var value))
             {
                 return value.ToString();
             }
@@ -635,9 +635,15 @@ public sealed class RabbitMqPublisher
             message.NativeMessage.Header.Priority = priority;
         }
 
-        message.Annotation(
-            "x-opt-delivery-time",
-            DateTimeOffset.UtcNow.Add(options.Delay!.Value).ToUnixTimeMilliseconds());
+        if (options.HasScheduledDelivery)
+        {
+            message.Annotation
+            (
+                "x-opt-delivery-time",
+                options.ResolveDeliveryTime(DateTimeOffset.UtcNow).ToUnixTimeMilliseconds()
+            );
+        }
+
         return message;
     }
 }

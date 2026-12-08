@@ -38,6 +38,12 @@ public sealed class RabbitMqPublishOptions
     public TimeSpan? Delay { get; init; }
 
     /// <summary>
+    /// Gets the absolute time at which the published message should become available for delivery.
+    /// <see cref="Delay" /> takes precedence when both values are set.
+    /// </summary>
+    public DateTimeOffset? DeliverAt { get; init; }
+
+    /// <summary>
     /// Gets the topology that should be declared before publishing.
     /// </summary>
     public RabbitMqTopologyOptions? Topology { get; init; }
@@ -65,6 +71,13 @@ public sealed class RabbitMqPublishOptions
             ? QueueName
             : string.Empty;
     }
+
+    internal bool HasScheduledDelivery => Delay.HasValue || DeliverAt.HasValue;
+
+    internal DateTimeOffset ResolveDeliveryTime(DateTimeOffset nowUtc)
+        => Delay.HasValue
+            ? nowUtc.Add(Delay.Value)
+            : DeliverAt ?? throw new InvalidOperationException("A delayed delivery time is required.");
 
     internal void Validate()
     {

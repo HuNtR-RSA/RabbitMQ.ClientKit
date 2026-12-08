@@ -9,7 +9,6 @@ using RabbitMQ.ClientKit.Models;
 using RabbitMQ.ClientKit.Publishing;
 using RabbitMQ.ClientKit.Serialization;
 using RabbitMQ.ClientKit.Tests.Support;
-using RabbitMQ.ClientKit.Topology;
 
 namespace RabbitMQ.ClientKit.Tests;
 
@@ -58,7 +57,7 @@ public sealed class RabbitMqPublisherTests
             body,
             Arg.Any<CancellationToken>()
         );
-        
+
         await lease.Received(1).DisposeAsync();
     }
 
@@ -103,7 +102,7 @@ public sealed class RabbitMqPublisherTests
     }
 
     [Fact]
-    public async Task PublishAsync_Delay_PublishesAmqp10MessageWithDeliveryTimeAnnotation()
+    public async Task PublishAsync_Delay_TakesPrecedenceOverDeliverAt()
     {
         var provider = Substitute.For<IRabbitMqProducerChannelProvider>();
         var serializer = Substitute.For<IRabbitMqSerializer>();
@@ -142,6 +141,7 @@ public sealed class RabbitMqPublisherTests
                 ExchangeName = "orders",
                 RoutingKey = "orders.created",
                 Delay = TimeSpan.FromMilliseconds(2500),
+                DeliverAt = beforePublish.AddDays(-1),
                 Properties = new RabbitMqMessageProperties
                 {
                     Headers = new Dictionary<string, object?> { ["tenant"] = "north" },
@@ -168,6 +168,52 @@ public sealed class RabbitMqPublisherTests
             beforePublish.AddMilliseconds(2500).ToUnixTimeMilliseconds(),
             DateTimeOffset.UtcNow.AddMilliseconds(2500).ToUnixTimeMilliseconds());
         await amqpPublisher.Received(1).PublishAsync(publishedMessage, Arg.Any<CancellationToken>());
+        await provider.DidNotReceive().RentAsync(
+            Arg.Any<bool>(),
+            Arg.Any<TimeSpan?>(),
+            Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task PublishAsync_DeliverAt_PublishesAmqp10MessageAtAbsoluteTime()
+    {
+        var provider = Substitute.For<IRabbitMqProducerChannelProvider>();
+        var serializer = Substitute.For<IRabbitMqSerializer>();
+        var connectionManager = Substitute.For<IRabbitMqAmqp10ConnectionManager>();
+        var connection = Substitute.For<RabbitMQ.AMQP.Client.IConnection>();
+        var builder = Substitute.For<IPublisherBuilder>();
+        var amqpPublisher = Substitute.For<IPublisher>();
+        var body = new ReadOnlyMemory<byte>([4, 5, 6]);
+        var deliverAt = new DateTimeOffset(2035, 6, 7, 8, 9, 10, 123, TimeSpan.FromHours(2));
+        IMessage? publishedMessage = null;
+
+        connectionManager.GetConnectionAsync(Arg.Any<CancellationToken>())
+            .Returns(new ValueTask<RabbitMQ.AMQP.Client.IConnection>(connection));
+        connection.Properties.Returns(new Dictionary<string, object> { ["version"] = "4.4.0" });
+        connection.PublisherBuilder().Returns(builder);
+        builder.Queue("orders.scheduled").Returns(builder);
+        builder.BuildAsync(Arg.Any<CancellationToken>()).Returns(amqpPublisher);
+        amqpPublisher.PublishAsync(Arg.Any<IMessage>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                publishedMessage = call.Arg<IMessage>();
+                return Task.FromResult(new PublishResult(
+                    publishedMessage,
+                    new PublishOutcome(OutcomeState.Accepted, null)));
+            });
+
+        var publisher = new RabbitMqPublisher(provider, serializer, connectionManager);
+
+        await publisher.PublishAsync(
+            body,
+            new RabbitMqPublishOptions
+            {
+                QueueName = "orders.scheduled",
+                DeliverAt = deliverAt
+            });
+
+        Assert.NotNull(publishedMessage);
+        Assert.Equal(deliverAt.ToUnixTimeMilliseconds(), publishedMessage.Annotation("x-opt-delivery-time"));
         await provider.DidNotReceive().RentAsync(
             Arg.Any<bool>(),
             Arg.Any<TimeSpan?>(),
@@ -490,7 +536,7 @@ public sealed class RabbitMqPublisherTests
             Arg.Any<TimeSpan?>(),
             Arg.Any<CancellationToken>()
         ).Returns(new ValueTask<IRabbitMqChannelLease>(lease));
-        
+
         serializer.Serialize(Arg.Any<TestMessage>()).Returns(body);
 
         var publisher = new RabbitMqPublisher(provider, serializer);
@@ -567,7 +613,7 @@ public sealed class RabbitMqPublisherTests
             Arg.Any<TimeSpan?>(),
             Arg.Any<CancellationToken>()
         ).Returns(new ValueTask<IRabbitMqChannelLease>(lease));
-        
+
         serializer.Serialize(Arg.Any<TestMessage>()).Returns(body);
         serializer.ContentType.Returns("application/json");
 
@@ -595,7 +641,7 @@ public sealed class RabbitMqPublisherTests
             body,
             Arg.Any<CancellationToken>()
         );
-        
+
         await lease.Received(1).DisposeAsync();
     }
 
