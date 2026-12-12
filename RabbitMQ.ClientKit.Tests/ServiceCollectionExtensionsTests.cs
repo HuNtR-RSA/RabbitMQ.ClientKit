@@ -392,13 +392,15 @@ public sealed class ServiceCollectionExtensionsTests
         var configuration = CreateDeliverAtConfiguration("not-a-timestamp");
         var services = new ServiceCollection();
 
-        Assert.ThrowsAny<Exception>(() =>
+        var ex = Assert.ThrowsAny<Exception>(() =>
         {
             services.AddRabbitMqClientKit(configuration.GetSection("RabbitMq"));
             using var provider = services.BuildServiceProvider();
             provider.GetRequiredService<IRabbitMqConfigurationRegistry>()
                 .GetRequiredProducer("scheduled");
         });
+
+        Assert.Contains("not-a-timestamp", ex.ToString());
     }
 
     private static IConfigurationRoot CreateDeliverAtConfiguration(string deliverAt)
