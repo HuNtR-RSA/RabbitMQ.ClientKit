@@ -20,7 +20,7 @@
     <Description>Channel pooling and consumer channel reuse extensions for RabbitMQ.ClientKit.</Description>
     <PackageTags>rabbitmq;amqp;messaging;pooling;client;toolkit</PackageTags>
     <PackageReadmeFile>README.md</PackageReadmeFile>
-    <PackageReleaseNotes>Ships with RabbitMQ.ClientKit 2.2.0. Pooled clients support DeliverAt absolute scheduling and Delay relative scheduling for AMQP 1.0 publishing.</PackageReleaseNotes>
+    <PackageReleaseNotes>Ships with RabbitMQ.ClientKit 3.0.0 (net10.0 only). Pooled clients inherit the retry cap, unroutable and property-mapping fixes.</PackageReleaseNotes>
   </PropertyGroup>
 
   <ItemGroup>

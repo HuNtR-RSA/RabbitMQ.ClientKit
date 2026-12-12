@@ -20,7 +20,7 @@
     <Description>Optional dynamic and reloadable RabbitMQ configuration support for RabbitMQ.ClientKit.</Description>
     <PackageTags>rabbitmq;amqp;messaging;dynamic;configuration;client;toolkit</PackageTags>
     <PackageReadmeFile>README.md</PackageReadmeFile>
-    <PackageReleaseNotes>Ships with RabbitMQ.ClientKit 2.2.0. Dynamic clients support DeliverAt absolute scheduling and Delay relative scheduling for AMQP 1.0 publishing.</PackageReleaseNotes>
+    <PackageReleaseNotes>Ships with RabbitMQ.ClientKit 3.0.0 (net10.0 only). Dynamic configuration binds the new ThrowOnUnroutable, MaxRequeueAttempts and RequeueWarningThreshold options.</PackageReleaseNotes>
   </PropertyGroup>
 
   <ItemGroup>
