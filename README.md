@@ -7,7 +7,7 @@
 - starting async consumers with explicit ack, reject, or requeue behavior
 - swapping channel-management strategies without changing producer or consumer code
 
-The current packaged release line (**3.0.0**) targets **.NET 10** (the current LTS) only and uses **independent SemVer**. .NET 8 is no longer targeted; 3.0.0 is a breaking release for that reason. It depends on `RabbitMQ.Client` 7.3.0 and `RabbitMQ.AMQP.Client` 1.5.0.
+The current packaged release line (**3.0.1**) targets **.NET 10** (the current LTS) only and uses **independent SemVer**. .NET 8 is no longer targeted; 3.0.0 is a breaking release for that reason. It depends on `RabbitMQ.Client` 7.3.0 and `RabbitMQ.AMQP.Client` 1.5.0.
 
 ### Two broker connections
 
@@ -102,9 +102,34 @@ await client.PublishAsync
 );
 ```
 
-When `Delay` is used, the toolkit automatically adds `x-queue-type=quorum` to the primary `Topology.Queue` declaration, and to an exact `QueueName` match in `Topology.Queues`. It rejects explicitly configured non-quorum or non-durable destination queues. Auxiliary queues are unchanged. For an existing queue, no declaration occurs, so the queue must already be a durable quorum queue; RabbitMQ cannot change an existing queue type.
+When `Delay` or `DeliverAt` is used, the toolkit automatically adds `x-queue-type=quorum` to the primary `Topology.Queue` declaration, and to an exact `QueueName` match in `Topology.Queues`. It rejects explicitly configured non-quorum or non-durable destination queues. Auxiliary queues are unchanged. For an existing queue, no declaration occurs, so the queue must already be a durable quorum queue; RabbitMQ cannot change an existing queue type.
 
-`Delay` applies to single and batch publishes. The toolkit uses a dedicated AMQP 1.0 publisher and preserves supported AMQP properties and application headers (see the [property matrix](#message-properties-and-message-context)). This is separate from `DelayRetryAsync`: delayed publishing delays a **new publication**, while `DelayRetryAsync` holds and later redelivers the **same consumed message** using the same broker annotation.
+`Delay` or `DeliverAt` applies to single and batch publishes. The toolkit uses a dedicated AMQP 1.0 publisher and preserves supported AMQP properties and application headers (see the [property matrix](#message-properties-and-message-context)). This is separate from `DelayRetryAsync`: delayed publishing delays a **new publication**, while `DelayRetryAsync` holds and later redelivers the **same consumed message** using the same broker annotation.
+
+### `DeliverAt` in configuration (fixed-time semantics)
+
+`DeliverAt` can be bound from `appsettings` (static and dynamic configuration) like `Delay`, but it is a **single absolute timestamp**. Every publish made with those options reuses the same value, and a long-lived producer outlives it: once the time has passed, each later publish is due immediately. A producer defined in configuration therefore only suits a one-off or short-lived schedule.
+
+```json
+{
+  "RabbitMq": {
+    "Producers": [
+      {
+        "Name": "orders-scheduled",
+        "Publish": {
+          "QueueName": "orders.scheduled",
+          "DeliverAt": "2035-06-07T08:09:10.123+02:00"
+        }
+      }
+    ]
+  }
+}
+```
+
+- Use ISO-8601 with `Z` (`2035-06-07T08:09:10Z`) or an explicit offset (`+02:00`). Avoid offset-free values: they are interpreted in the host's local time zone, so the same configuration can mean different instants on different machines. Malformed values fail binding rather than being ignored.
+- If both `Delay` and `DeliverAt` are set, `Delay` takes precedence.
+- Prefer `Delay` (relative, computed per publish) or per-message `RabbitMqPublishOptions` created at publish time when each message needs its own delivery time or the producer lives for a long time.
+- `ReplaceAndAckAsync` rejects options that set either `Delay` or `DeliverAt` (AMQP 0-9-1 handles cannot schedule delivery) before declaring topology, publishing or settling the delivery.
 
 If you omit `x-queue-type` from the topology of a delayed publish, the destination queue is declared as a quorum queue. An explicit non-quorum `x-queue-type` (for example `classic`) makes the publish throw `InvalidOperationException` before anything is sent.
 
