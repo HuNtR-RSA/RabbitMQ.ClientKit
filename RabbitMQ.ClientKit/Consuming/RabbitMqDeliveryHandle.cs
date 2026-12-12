@@ -195,7 +195,7 @@ public sealed class RabbitMqDeliveryHandle
 
     private static void ThrowIfDelayed(RabbitMqPublishOptions options)
     {
-        if (options.Delay.HasValue)
+        if (options.HasScheduledDelivery)
         {
             throw new InvalidOperationException(
                 "Delayed replacement publishing requires RabbitMqClient.PublishAsync with an AMQP 1.0 connection.");
