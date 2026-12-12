@@ -11,7 +11,14 @@ public sealed class RabbitMqAmqp10DeliveryHandle(IContext context, bool? support
 {
     private readonly IContext _context = context ?? throw new ArgumentNullException(nameof(context));
     private readonly bool? _supportsDelayedRetry = supportsDelayedRetry;
+    private readonly RabbitMqRetryGuard? _retryGuard;
     private int _settled;
+
+    internal RabbitMqAmqp10DeliveryHandle(IContext context, bool? supportsDelayedRetry, RabbitMqRetryGuard? retryGuard)
+        : this(context, supportsDelayedRetry)
+    {
+        _retryGuard = retryGuard;
+    }
 
     /// <inheritdoc />
     public bool IsSettled => Volatile.Read(ref _settled) == 1;
@@ -29,6 +36,7 @@ public sealed class RabbitMqAmqp10DeliveryHandle(IContext context, bool? support
     {
         cancellationToken.ThrowIfCancellationRequested();
         _context.Accept();
+        _retryGuard?.Complete();
         MarkSettled();
         return Task.CompletedTask;
     }
@@ -38,6 +46,7 @@ public sealed class RabbitMqAmqp10DeliveryHandle(IContext context, bool? support
     {
         cancellationToken.ThrowIfCancellationRequested();
         _context.Discard();
+        _retryGuard?.Complete();
         MarkSettled();
         return Task.CompletedTask;
     }
@@ -46,7 +55,7 @@ public sealed class RabbitMqAmqp10DeliveryHandle(IContext context, bool? support
     public Task NackAsync(bool requeue = true, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (requeue)
+        if (requeue && CanRetry())
         {
             _context.Requeue();
         }
@@ -77,7 +86,15 @@ public sealed class RabbitMqAmqp10DeliveryHandle(IContext context, bool? support
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        _context.DelayedRetry(delay, deliveryFailed);
+        if (CanRetry())
+        {
+            _context.DelayedRetry(delay, deliveryFailed);
+        }
+        else
+        {
+            _context.Discard();
+        }
+
         MarkSettled();
         return Task.CompletedTask;
     }
@@ -87,7 +104,15 @@ public sealed class RabbitMqAmqp10DeliveryHandle(IContext context, bool? support
     {
         ArgumentNullException.ThrowIfNull(annotations);
         cancellationToken.ThrowIfCancellationRequested();
-        _context.Requeue(ToAnnotationDictionary(annotations), deliveryFailed);
+        if (CanRetry())
+        {
+            _context.Requeue(ToAnnotationDictionary(annotations), deliveryFailed);
+        }
+        else
+        {
+            _context.Discard();
+        }
+
         MarkSettled();
         return Task.CompletedTask;
     }
@@ -102,6 +127,8 @@ public sealed class RabbitMqAmqp10DeliveryHandle(IContext context, bool? support
 
         return copy;
     }
+
+    private bool CanRetry() => _retryGuard?.TryBeginRetry() ?? true;
 
     private void MarkSettled() => Interlocked.Exchange(ref _settled, 1);
 }

@@ -221,7 +221,7 @@ public sealed class RabbitMqPublisherTests
     }
 
     [Fact]
-    public async Task PublishAsync_Delay_WithUnsupportedAppId_ThrowsClearly()
+    public async Task PublishAsync_Delay_MapsAppIdToGroupIdAndTypeToBasicTypeAnnotation()
     {
         var provider = Substitute.For<IRabbitMqProducerChannelProvider>();
         var serializer = Substitute.For<IRabbitMqSerializer>();
@@ -229,6 +229,7 @@ public sealed class RabbitMqPublisherTests
         var connection = Substitute.For<RabbitMQ.AMQP.Client.IConnection>();
         var builder = Substitute.For<IPublisherBuilder>();
         var amqpPublisher = Substitute.For<IPublisher>();
+        IMessage? publishedMessage = null;
 
         connectionManager.GetConnectionAsync(Arg.Any<CancellationToken>())
             .Returns(new ValueTask<RabbitMQ.AMQP.Client.IConnection>(connection));
@@ -236,23 +237,30 @@ public sealed class RabbitMqPublisherTests
         connection.PublisherBuilder().Returns(builder);
         builder.Queue("orders.created").Returns(builder);
         builder.BuildAsync(Arg.Any<CancellationToken>()).Returns(amqpPublisher);
+        amqpPublisher.PublishAsync(Arg.Any<IMessage>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                publishedMessage = call.Arg<IMessage>();
+                return Task.FromResult(new PublishResult(
+                    publishedMessage,
+                    new PublishOutcome(OutcomeState.Accepted, null)));
+            });
 
         var publisher = new RabbitMqPublisher(provider, serializer, connectionManager);
 
-        var exception = await Assert.ThrowsAsync<NotSupportedException>(() =>
-            publisher.PublishAsync(
-                new TestMessage(),
-                new RabbitMqPublishOptions
-                {
-                    QueueName = "orders.created",
-                    Delay = TimeSpan.FromSeconds(1),
-                    Properties = new RabbitMqMessageProperties { AppId = "orders-api" }
-                }));
+        await publisher.PublishAsync(
+            new ReadOnlyMemory<byte>([1]),
+            new RabbitMqPublishOptions
+            {
+                QueueName = "orders.created",
+                Delay = TimeSpan.FromSeconds(1),
+                Properties = new RabbitMqMessageProperties { AppId = "orders-api", Type = "order-created" }
+            });
 
-        Assert.Contains("AppId", exception.Message);
-        await amqpPublisher.DidNotReceive().PublishAsync(
-            Arg.Any<IMessage>(),
-            Arg.Any<CancellationToken>());
+        Assert.NotNull(publishedMessage);
+        Assert.Equal("orders-api", publishedMessage.GroupId());
+        Assert.Equal("order-created", publishedMessage.Annotation("x-basic-type"));
+        Assert.Equal("order-created", publishedMessage.Subject());
     }
 
     [Fact]

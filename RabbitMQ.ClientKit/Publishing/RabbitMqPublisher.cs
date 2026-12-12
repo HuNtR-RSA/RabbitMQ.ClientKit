@@ -314,7 +314,7 @@ public sealed class RabbitMqPublisher
         (
             options.ExchangeName,
             options.ResolveRoutingKey(),
-            options.Mandatory,
+            options.EffectiveMandatory,
             properties,
             body,
             cancellationToken
@@ -588,7 +588,7 @@ public sealed class RabbitMqPublisher
 
             if (!string.IsNullOrWhiteSpace(properties.Type))
             {
-                message.Subject(properties.Type);
+                RabbitMqPropertyMapping.ApplyType(message, properties.Type);
             }
 
             if (properties.TimestampUtc.HasValue)
@@ -609,8 +609,7 @@ public sealed class RabbitMqPublisher
 
             if (!string.IsNullOrWhiteSpace(properties.AppId))
             {
-                throw new NotSupportedException(
-                    "AppId has no equivalent AMQP 1.0 standard property and is not supported for delayed publishing.");
+                message.GroupId(properties.AppId);
             }
 
             if (!string.IsNullOrWhiteSpace(properties.Expiration))

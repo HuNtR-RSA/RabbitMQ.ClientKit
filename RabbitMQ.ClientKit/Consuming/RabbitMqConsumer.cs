@@ -1,4 +1,5 @@
 using System.Text;
+using Microsoft.Extensions.Logging;
 using RabbitMQ.AMQP.Client;
 using RabbitMQ.AMQP.Client.Impl;
 using RabbitMQ.Client;
@@ -19,12 +20,15 @@ public sealed class RabbitMqConsumer
 (
     IRabbitMqConsumerChannelProvider consumerChannelProvider,
     IRabbitMqSerializer serializer,
-    IRabbitMqAmqp10ConnectionManager? amqp10ConnectionManager = null
+    IRabbitMqAmqp10ConnectionManager? amqp10ConnectionManager = null,
+    ILogger? logger = null
 )
 {
     private readonly IRabbitMqConsumerChannelProvider _consumerChannelProvider = consumerChannelProvider ?? throw new ArgumentNullException(nameof(consumerChannelProvider));
     private readonly IRabbitMqSerializer _serializer = serializer ?? throw new ArgumentNullException(nameof(serializer));
     private readonly IRabbitMqAmqp10ConnectionManager? _amqp10ConnectionManager = amqp10ConnectionManager;
+    private readonly ILogger? _logger = logger;
+    private readonly RabbitMqRetryTracker _retryTracker = new();
 
     /// <summary>
     /// Subscribes to a queue and dispatches deliveries to the provided handler.
@@ -172,9 +176,10 @@ public sealed class RabbitMqConsumer
     )
     {
         var body = args.Body.ToArray();
+        var guard = CreateRetryGuard(options, args.BasicProperties.MessageId, body);
         var delivery = options.AutoAck
             ? null
-            : new RabbitMqDeliveryHandle(channel, args.DeliveryTag, _serializer);
+            : new RabbitMqDeliveryHandle(channel, args.DeliveryTag, _serializer, guard);
         try
         {
             var payload = _serializer.Deserialize<T>(body);
@@ -190,14 +195,15 @@ public sealed class RabbitMqConsumer
 
             if (!options.AutoAck && result.Disposition != RabbitMqConsumeDisposition.Handled && !(delivery?.IsSettled ?? false))
             {
-                await ApplyConsumeResultAsync(channel, args.DeliveryTag, result, cancellationToken);
+                await ApplyConsumeResultAsync(channel, args.DeliveryTag, result, guard, cancellationToken);
             }
         }
         catch
         {
             if (!options.AutoAck && !(delivery?.IsSettled ?? false) && channel.IsOpen)
             {
-                await channel.BasicNackAsync(args.DeliveryTag, false, options.RequeueOnFailure, CancellationToken.None);
+                var requeue = options.RequeueOnFailure && (guard?.TryBeginRetry() ?? true);
+                await channel.BasicNackAsync(args.DeliveryTag, false, requeue, CancellationToken.None);
             }
 
             throw;
@@ -214,9 +220,10 @@ public sealed class RabbitMqConsumer
     )
     {
         var body = ReadBody(message);
+        var guard = CreateRetryGuard(options, TryGet(message.MessageId)?.ToString(), body);
         var delivery = options.AutoAck
             ? null
-            : new RabbitMqAmqp10DeliveryHandle(context, ResolveDelayedRetrySupport(options));
+            : new RabbitMqAmqp10DeliveryHandle(context, ResolveDelayedRetrySupport(options), guard);
         try
         {
             var payload = _serializer.Deserialize<T>(body);
@@ -237,29 +244,37 @@ public sealed class RabbitMqConsumer
         }
         catch
         {
-            if (options.AutoAck || (delivery?.IsSettled ?? false))
+            if (delivery is null || delivery.IsSettled)
             {
                 throw;
             }
 
-            if (options.RequeueOnFailure)
-            {
-                context.Requeue();
-            }
-            else
-            {
-                context.Discard();
-            }
+            await delivery.NackAsync(options.RequeueOnFailure, CancellationToken.None);
 
             throw;
         }
     }
+
+    private RabbitMqRetryGuard? CreateRetryGuard(RabbitMqConsumerOptions options, string? messageId, ReadOnlyMemory<byte> body)
+        => options.TracksRetries(_logger is not null)
+            ? new RabbitMqRetryGuard
+            (
+                _retryTracker,
+                options.QueueName,
+                messageId,
+                body,
+                options.MaxRequeueAttempts,
+                options.RequeueWarningThreshold,
+                _logger
+            )
+            : null;
 
     private static async Task ApplyConsumeResultAsync
     (
         IChannel channel,
         ulong deliveryTag,
         RabbitMqConsumeResult result,
+        RabbitMqRetryGuard? guard,
         CancellationToken cancellationToken
     )
     {
@@ -267,12 +282,14 @@ public sealed class RabbitMqConsumer
         {
             case RabbitMqConsumeDisposition.Ack:
                 await channel.BasicAckAsync(deliveryTag, false, cancellationToken);
+                guard?.Complete();
                 break;
             case RabbitMqConsumeDisposition.Reject:
                 await channel.BasicRejectAsync(deliveryTag, false, cancellationToken);
+                guard?.Complete();
                 break;
             case RabbitMqConsumeDisposition.Requeue:
-                await channel.BasicNackAsync(deliveryTag, false, true, cancellationToken);
+                await channel.BasicNackAsync(deliveryTag, false, guard?.TryBeginRetry() ?? true, cancellationToken);
                 break;
             case RabbitMqConsumeDisposition.Handled:
                 break;
@@ -328,7 +345,7 @@ public sealed class RabbitMqConsumer
             ConsumerTag = args.ConsumerTag,
             ContentType = args.BasicProperties.ContentType,
             ContentEncoding = args.BasicProperties.ContentEncoding,
-            Type = args.BasicProperties.Type,
+            Type = RabbitMqPropertyMapping.ResolveAmqp091Type(args.BasicProperties.Type, headers),
             Expiration = args.BasicProperties.Expiration,
             CorrelationId = args.BasicProperties.CorrelationId,
             DeliveryTag = args.DeliveryTag,
@@ -350,6 +367,8 @@ public sealed class RabbitMqConsumer
 
         return new RabbitMqMessageContext
         {
+            AppId = RabbitMqPropertyMapping.ResolveAmqp10AppId(message),
+            Type = RabbitMqPropertyMapping.ResolveAmqp10Type(message),
             ContentType = TryGet(message.ContentType),
             ContentEncoding = TryGet(message.ContentEncoding),
             CorrelationId = TryGet(message.CorrelationId)?.ToString(),

@@ -17,7 +17,14 @@ public sealed class RabbitMqDeliveryHandle
 {
     private readonly IChannel _channel = channel ?? throw new ArgumentNullException(nameof(channel));
     private readonly IRabbitMqSerializer _serializer = serializer ?? throw new ArgumentNullException(nameof(serializer));
+    private readonly RabbitMqRetryGuard? _retryGuard;
     private int _settled;
+
+    internal RabbitMqDeliveryHandle(IChannel channel, ulong deliveryTag, IRabbitMqSerializer serializer, RabbitMqRetryGuard? retryGuard)
+        : this(channel, deliveryTag, serializer)
+    {
+        _retryGuard = retryGuard;
+    }
 
     /// <inheritdoc />
     public bool IsSettled => Volatile.Read(ref _settled) == 1;
@@ -42,6 +49,7 @@ public sealed class RabbitMqDeliveryHandle
     public async Task AckAsync(CancellationToken cancellationToken = default)
     {
         await _channel.BasicAckAsync(deliveryTag, false, cancellationToken);
+        _retryGuard?.Complete();
         Interlocked.Exchange(ref _settled, 1);
     }
 
@@ -49,12 +57,18 @@ public sealed class RabbitMqDeliveryHandle
     public async Task RejectAsync(CancellationToken cancellationToken = default)
     {
         await _channel.BasicRejectAsync(deliveryTag, false, cancellationToken);
+        _retryGuard?.Complete();
         Interlocked.Exchange(ref _settled, 1);
     }
 
     /// <inheritdoc />
     public async Task NackAsync(bool requeue = true, CancellationToken cancellationToken = default)
     {
+        if (requeue && _retryGuard is not null && !_retryGuard.TryBeginRetry())
+        {
+            requeue = false;
+        }
+
         await _channel.BasicNackAsync(deliveryTag, false, requeue, cancellationToken);
         Interlocked.Exchange(ref _settled, 1);
     }
@@ -98,7 +112,7 @@ public sealed class RabbitMqDeliveryHandle
         (
             options.ExchangeName,
             options.ResolveRoutingKey(),
-            options.Mandatory,
+            options.EffectiveMandatory,
             properties,
             body,
             cancellationToken
@@ -129,7 +143,7 @@ public sealed class RabbitMqDeliveryHandle
             (
                 options.ExchangeName,
                 options.ResolveRoutingKey(),
-                options.Mandatory,
+                options.EffectiveMandatory,
                 properties,
                 body,
                 cancellationToken

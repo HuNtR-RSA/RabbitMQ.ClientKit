@@ -195,6 +195,7 @@ public sealed class ServiceCollectionExtensionsTests
                 ["RabbitMq:Producers:0:Publish:PublisherConfirms"] = "true",
                 ["RabbitMq:Producers:0:Publish:ConfirmTimeout"] = "00:00:15",
                 ["RabbitMq:Producers:0:Publish:Delay"] = "00:00:05",
+                ["RabbitMq:Producers:0:Publish:ThrowOnUnroutable"] = "true",
                 ["RabbitMq:Producers:0:Publish:Topology:Queues:0:Name"] = "orders.failed",
                 ["RabbitMq:Producers:0:Publish:Topology:Queues:1:Name"] = "orders.invalid",
                 ["RabbitMq:Producers:1:Name"] = "billing-charged",
@@ -203,6 +204,8 @@ public sealed class ServiceCollectionExtensionsTests
                 ["RabbitMq:Producers:1:Publish:RoutingKey"] = "charged",
                 ["RabbitMq:Consumers:0:Name"] = "orders-worker",
                 ["RabbitMq:Consumers:0:Subscribe:QueueName"] = "orders.created",
+                ["RabbitMq:Consumers:0:Subscribe:MaxRequeueAttempts"] = "5",
+                ["RabbitMq:Consumers:0:Subscribe:RequeueWarningThreshold"] = "20",
                 ["RabbitMq:Consumers:1:Name"] = "billing-worker",
                 ["RabbitMq:Consumers:1:ConnectionName"] = "billing",
                 ["RabbitMq:Consumers:1:Subscribe:QueueName"] = "billing.charged",
@@ -230,6 +233,9 @@ public sealed class ServiceCollectionExtensionsTests
         Assert.Equal(TimeSpan.FromSeconds(15), registry.GetRequiredProducer("orders-created").Options.ConfirmTimeout);
         Assert.Equal(TimeSpan.FromSeconds(5), registry.GetRequiredProducer("orders-created").Options.Delay);
         Assert.Equal(2, registry.GetRequiredProducer("orders-created").Options.Topology?.Queues.Count);
+        Assert.True(registry.GetRequiredProducer("orders-created").Options.ThrowOnUnroutable);
+        Assert.Equal(5, registry.GetRequiredConsumer("orders-worker").Options.MaxRequeueAttempts);
+        Assert.Equal(20, registry.GetRequiredConsumer("orders-worker").Options.RequeueWarningThreshold);
         Assert.Equal("billing", registry.GetRequiredProducer("billing-charged").ConnectionName);
         Assert.Equal("billing-worker-channel", registry.GetRequiredConsumer("billing-worker").Options.ConsumerName);
         Assert.Same(defaultClient, defaultProducer.Client);
