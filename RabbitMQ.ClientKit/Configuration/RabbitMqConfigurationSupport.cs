@@ -181,6 +181,8 @@ internal sealed class RabbitMqPublishOptionsConfiguration
 
     public TimeSpan? Delay { get; set; }
 
+    public DateTimeOffset? DeliverAt { get; set; }
+
     public RabbitMqMessagePropertiesConfiguration? Properties { get; set; }
 
     public RabbitMqTopologyOptionsConfiguration? Topology { get; set; }
@@ -200,6 +202,7 @@ internal sealed class RabbitMqPublishOptionsConfiguration
             Delay = Delay,
             DeliverAt = DeliverAt,
             Properties = Properties?.ToOptions(),
+            Topology = Topology?.ToOptions(),
             PublisherConfirms = PublisherConfirms,
             ConfirmTimeout = ConfirmTimeout
         };
