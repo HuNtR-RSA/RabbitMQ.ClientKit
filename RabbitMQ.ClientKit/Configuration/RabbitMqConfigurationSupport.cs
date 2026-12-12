@@ -198,8 +198,8 @@ internal sealed class RabbitMqPublishOptionsConfiguration
             Mandatory = Mandatory,
             ThrowOnUnroutable = ThrowOnUnroutable,
             Delay = Delay,
+            DeliverAt = DeliverAt,
             Properties = Properties?.ToOptions(),
-            Topology = Topology?.ToOptions(),
             PublisherConfirms = PublisherConfirms,
             ConfirmTimeout = ConfirmTimeout
         };
