@@ -70,6 +70,13 @@ public sealed class RabbitMqDeliveryHandle
         }
 
         await _channel.BasicNackAsync(deliveryTag, false, requeue, cancellationToken);
+
+        if (!requeue)
+        {
+            // Terminal settlement succeeded: only now is it safe to drop the (possibly exhausted) history.
+            _retryGuard?.Complete();
+        }
+
         Interlocked.Exchange(ref _settled, 1);
     }
 

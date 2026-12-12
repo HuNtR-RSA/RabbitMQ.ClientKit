@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 
 namespace RabbitMQ.ClientKit.DynamicConfiguration;
 
@@ -68,7 +69,10 @@ public static class ServiceCollectionExtensions
 
     private static IServiceCollection AddDynamicRabbitMqClientKit(this IServiceCollection services)
     {
-        services.TryAddSingleton<IRabbitMqDynamicClientActivator, DefaultRabbitMqDynamicClientActivator>();
+        services.TryAddSingleton<IRabbitMqDynamicClientActivator>
+        (
+            sp => new DefaultRabbitMqDynamicClientActivator(sp.GetService<ILoggerFactory>())
+        );
         services.TryAddSingleton<RabbitMqDynamicRuntime>();
         services.TryAddSingleton<IRabbitMqDynamicEndpointResolver>(sp => sp.GetRequiredService<RabbitMqDynamicRuntime>());
         

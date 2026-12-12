@@ -22,6 +22,39 @@ public sealed class RabbitMqClient : IAsyncDisposable
 
     /// <summary>
     /// Initializes a new client using the built-in connection manager, serializer, and transient channel providers.
+    /// Kept so code compiled against earlier versions keeps binding.
+    /// </summary>
+    /// <param name="options">The connection options used to reach the broker.</param>
+    /// <param name="serializer">The payload serializer. JSON is used when <see langword="null"/>.</param>
+    public RabbitMqClient(RabbitMqConnectionOptions options, IRabbitMqSerializer? serializer)
+        : this(options, serializer, null)
+    {
+    }
+
+    /// <summary>
+    /// Initializes a new client using externally supplied dependencies.
+    /// Kept so code compiled against earlier versions keeps binding.
+    /// </summary>
+    /// <param name="connectionManager">The connection manager used to create channels.</param>
+    /// <param name="serializer">The payload serializer.</param>
+    /// <param name="producerChannelProvider">The producer channel provider.</param>
+    /// <param name="consumerChannelProvider">The consumer channel provider.</param>
+    /// <param name="ownsDependencies">Whether disposing the client should also dispose the supplied dependencies.</param>
+    /// <param name="amqp10ConnectionManager">The optional AMQP 1.0 connection manager used by delayed-retry consumers.</param>
+    public RabbitMqClient
+    (
+        IRabbitMqConnectionManager connectionManager,
+        IRabbitMqSerializer serializer,
+        IRabbitMqProducerChannelProvider producerChannelProvider,
+        IRabbitMqConsumerChannelProvider consumerChannelProvider,
+        bool ownsDependencies,
+        IRabbitMqAmqp10ConnectionManager? amqp10ConnectionManager
+    ) : this(connectionManager, serializer, producerChannelProvider, consumerChannelProvider, ownsDependencies, amqp10ConnectionManager, null)
+    {
+    }
+
+    /// <summary>
+    /// Initializes a new client using the built-in connection manager, serializer, and transient channel providers.
     /// </summary>
     /// <param name="options">The connection options used to reach the broker.</param>
     /// <param name="serializer">The optional payload serializer. JSON is used by default.</param>

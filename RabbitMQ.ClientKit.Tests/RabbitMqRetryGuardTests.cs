@@ -58,14 +58,34 @@ public sealed class RabbitMqRetryGuardTests
     }
 
     [Fact]
-    public void Guard_AllowsRetriesUpToCapThenRefusesAndResets()
+    public void Guard_AllowsRetriesUpToCapThenRefusesUntilCompleted()
     {
-        var guard = CreateGuard(maxRetries: 2, messageId: "m1");
+        var tracker = new RabbitMqRetryTracker();
+
+        Assert.True(CreateGuard(maxRetries: 2, messageId: "m1", tracker: tracker).TryBeginRetry());
+        Assert.True(CreateGuard(maxRetries: 2, messageId: "m1", tracker: tracker).TryBeginRetry());
+
+        var exhausted = CreateGuard(maxRetries: 2, messageId: "m1", tracker: tracker);
+        Assert.False(exhausted.TryBeginRetry());
+
+        // The exhausted history is kept until a terminal settlement succeeds, so a redelivery is refused too.
+        Assert.False(CreateGuard(maxRetries: 2, messageId: "m1", tracker: tracker).TryBeginRetry());
+
+        exhausted.Complete();
+        Assert.True(CreateGuard(maxRetries: 2, messageId: "m1", tracker: tracker).TryBeginRetry());
+    }
+
+    [Fact]
+    public void Guard_ChargesADeliveryOnlyOnce()
+    {
+        var tracker = new RabbitMqRetryTracker();
+        var guard = CreateGuard(maxRetries: 1, messageId: "m1", tracker: tracker);
 
         Assert.True(guard.TryBeginRetry());
         Assert.True(guard.TryBeginRetry());
-        Assert.False(guard.TryBeginRetry());
         Assert.True(guard.TryBeginRetry());
+
+        Assert.False(CreateGuard(maxRetries: 1, messageId: "m1", tracker: tracker).TryBeginRetry());
     }
 
     [Fact]
@@ -79,11 +99,11 @@ public sealed class RabbitMqRetryGuardTests
     [Fact]
     public void Guard_WithoutCap_AlwaysAllowsRetry()
     {
-        var guard = CreateGuard(maxRetries: null, messageId: "m1");
+        var tracker = new RabbitMqRetryTracker();
 
         for (var i = 0; i < 50; i++)
         {
-            Assert.True(guard.TryBeginRetry());
+            Assert.True(CreateGuard(maxRetries: null, messageId: "m1", tracker: tracker).TryBeginRetry());
         }
     }
 
@@ -97,7 +117,7 @@ public sealed class RabbitMqRetryGuardTests
         guard.Complete();
 
         Assert.True(tracker.IsEmpty);
-        Assert.True(guard.TryBeginRetry());
+        Assert.True(CreateGuard(maxRetries: 1, messageId: "m1", tracker: tracker).TryBeginRetry());
     }
 
     [Fact]
@@ -114,19 +134,81 @@ public sealed class RabbitMqRetryGuardTests
     }
 
     [Fact]
+    public void Guard_DistinctBinaryIds_DoNotShareCounts()
+    {
+        var tracker = new RabbitMqRetryTracker();
+
+        Assert.True(CreateGuard(maxRetries: 1, messageId: new byte[] { 1, 2, 3 }, tracker: tracker).TryBeginRetry());
+        Assert.True(CreateGuard(maxRetries: 1, messageId: new byte[] { 4, 5, 6 }, tracker: tracker).TryBeginRetry());
+        Assert.False(CreateGuard(maxRetries: 1, messageId: new byte[] { 1, 2, 3 }, tracker: tracker).TryBeginRetry());
+    }
+
+    [Fact]
+    public void Guard_StringOneAndUlongOne_DoNotCollide()
+    {
+        var tracker = new RabbitMqRetryTracker();
+
+        Assert.True(CreateGuard(maxRetries: 1, messageId: "1", tracker: tracker).TryBeginRetry());
+        Assert.True(CreateGuard(maxRetries: 1, messageId: 1UL, tracker: tracker).TryBeginRetry());
+        Assert.True(CreateGuard(maxRetries: 1, messageId: new byte[] { 0, 0, 0, 0, 0, 0, 0, 1 }, tracker: tracker).TryBeginRetry());
+        Assert.True(CreateGuard(maxRetries: 1, messageId: Guid.Empty, tracker: tracker).TryBeginRetry());
+        Assert.Equal(4, tracker.Count);
+    }
+
+    [Fact]
+    public void Guard_IdenticalIds_ShareOneCounter()
+    {
+        var tracker = new RabbitMqRetryTracker();
+
+        Assert.True(CreateGuard(maxRetries: 1, messageId: Guid.Parse("7b0b0c7e-6d3a-4a37-8a4e-0b3f6a1f4c11"), tracker: tracker).TryBeginRetry());
+        Assert.False(CreateGuard(maxRetries: 1, messageId: Guid.Parse("7b0b0c7e-6d3a-4a37-8a4e-0b3f6a1f4c11"), tracker: tracker).TryBeginRetry());
+        Assert.True(CreateGuard(maxRetries: 1, messageId: new byte[] { 7 }, tracker: tracker).TryBeginRetry());
+        Assert.False(CreateGuard(maxRetries: 1, messageId: new byte[] { 7 }, tracker: tracker).TryBeginRetry());
+    }
+
+    [Fact]
+    public void Guard_QueueAndIdBoundaryIsUnambiguous()
+    {
+        Assert.NotEqual
+        (
+            RabbitMqRetryGuard.ComputeKey("ab", "c", []),
+            RabbitMqRetryGuard.ComputeKey("a", "bc", [])
+        );
+    }
+
+    [Fact]
+    public void Guard_HugeIds_StoreOnlyFixedSizeKeys()
+    {
+        var tracker = new RabbitMqRetryTracker();
+        var hugeText = new string('x', 5_000_000);
+        var hugeBinary = new byte[5_000_000];
+
+        var textKey = RabbitMqRetryGuard.ComputeKey("queue", hugeText, []);
+        var binaryKey = RabbitMqRetryGuard.ComputeKey("queue", hugeBinary, []);
+
+        Assert.Equal(44, textKey.Length);
+        Assert.Equal(44, binaryKey.Length);
+        Assert.NotEqual(textKey, binaryKey);
+
+        Assert.True(CreateGuard(maxRetries: 1, messageId: hugeText, tracker: tracker).TryBeginRetry());
+        Assert.True(CreateGuard(maxRetries: 1, messageId: hugeBinary, tracker: tracker).TryBeginRetry());
+        Assert.Equal(2, tracker.Count);
+    }
+
+    [Fact]
     public void Guard_LogsWarningAtThresholdAndWhenCountDoubles_AndWhenCapExhausted()
     {
         var logger = new ListLogger();
-        var guard = CreateGuard(maxRetries: 5, messageId: "m1", warningThreshold: 2, logger: logger);
+        var tracker = new RabbitMqRetryTracker();
 
         for (var i = 0; i < 5; i++)
         {
-            guard.TryBeginRetry();
+            CreateGuard(maxRetries: 5, messageId: "m1", warningThreshold: 2, logger: logger, tracker: tracker).TryBeginRetry();
         }
 
         Assert.Equal(2, logger.Entries.Count(e => e.Level == LogLevel.Warning && e.Message.Contains("retried")));
 
-        Assert.False(guard.TryBeginRetry());
+        Assert.False(CreateGuard(maxRetries: 5, messageId: "m1", warningThreshold: 2, logger: logger, tracker: tracker).TryBeginRetry());
         Assert.Contains(logger.Entries, e => e.Message.Contains("exhausted"));
     }
 
@@ -169,9 +251,9 @@ public sealed class RabbitMqRetryGuardTests
     public async Task Amqp10Handle_DelayRetryWithoutDeliveryFailure_IsBoundedByCap()
     {
         var context = Substitute.For<IContext>();
-        var guard = CreateGuard(maxRetries: 1, messageId: "m1");
-        var first = new RabbitMqAmqp10DeliveryHandle(context, null, guard);
-        var second = new RabbitMqAmqp10DeliveryHandle(context, null, guard);
+        var tracker = new RabbitMqRetryTracker();
+        var first = new RabbitMqAmqp10DeliveryHandle(context, null, CreateGuard(maxRetries: 1, messageId: "m1", tracker: tracker));
+        var second = new RabbitMqAmqp10DeliveryHandle(context, null, CreateGuard(maxRetries: 1, messageId: "m1", tracker: tracker));
 
         await first.DelayRetryAsync(TimeSpan.FromSeconds(1), deliveryFailed: false);
         await second.DelayRetryAsync(TimeSpan.FromSeconds(1), deliveryFailed: false);
@@ -184,11 +266,11 @@ public sealed class RabbitMqRetryGuardTests
     public async Task Amqp10Handle_NackRequeueAndRequeueAsync_AreBoundedByCap()
     {
         var context = Substitute.For<IContext>();
-        var guard = CreateGuard(maxRetries: 1, messageId: "m1");
-        var handle = new RabbitMqAmqp10DeliveryHandle(context, null, guard);
+        var tracker = new RabbitMqRetryTracker();
+        var handle = new RabbitMqAmqp10DeliveryHandle(context, null, CreateGuard(maxRetries: 1, messageId: "m1", tracker: tracker));
 
         await handle.NackAsync(requeue: true);
-        await new RabbitMqAmqp10DeliveryHandle(context, null, guard)
+        await new RabbitMqAmqp10DeliveryHandle(context, null, CreateGuard(maxRetries: 1, messageId: "m1", tracker: tracker))
             .RequeueAsync(new Dictionary<string, object>(), deliveryFailed: true);
 
         context.Received(1).Requeue();
@@ -206,6 +288,241 @@ public sealed class RabbitMqRetryGuardTests
         await handle.AckAsync();
 
         Assert.True(tracker.IsEmpty);
+    }
+
+    [Fact]
+    public async Task Amqp10Handle_TerminalNackWithoutRequeue_ClearsHistory()
+    {
+        var context = Substitute.For<IContext>();
+        var tracker = new RabbitMqRetryTracker();
+
+        await new RabbitMqAmqp10DeliveryHandle(context, null, CreateGuard(maxRetries: 3, messageId: "m1", tracker: tracker))
+            .NackAsync(requeue: true);
+        Assert.Equal(1, tracker.Count);
+
+        await new RabbitMqAmqp10DeliveryHandle(context, null, CreateGuard(maxRetries: 3, messageId: "m1", tracker: tracker))
+            .NackAsync(requeue: false);
+
+        Assert.True(tracker.IsEmpty);
+        Assert.True(CreateGuard(maxRetries: 1, messageId: "m1", tracker: tracker).TryBeginRetry());
+        Assert.Equal(1, tracker.Count);
+    }
+
+    [Fact]
+    public async Task Amqp10Handle_Reject_ClearsHistory()
+    {
+        var tracker = new RabbitMqRetryTracker();
+        CreateGuard(maxRetries: 3, messageId: "m1", tracker: tracker).TryBeginRetry();
+        var handle = new RabbitMqAmqp10DeliveryHandle(Substitute.For<IContext>(), null, CreateGuard(maxRetries: 3, messageId: "m1", tracker: tracker));
+
+        await handle.RejectAsync();
+
+        Assert.True(tracker.IsEmpty);
+    }
+
+    [Fact]
+    public async Task Amqp10Handle_ExhaustedDiscardClearsHistory_AndNextMessageStartsAtZero()
+    {
+        var context = Substitute.For<IContext>();
+        var tracker = new RabbitMqRetryTracker();
+        await new RabbitMqAmqp10DeliveryHandle(context, null, CreateGuard(maxRetries: 1, messageId: "m1", tracker: tracker)).NackAsync(true);
+        await new RabbitMqAmqp10DeliveryHandle(context, null, CreateGuard(maxRetries: 1, messageId: "m1", tracker: tracker)).NackAsync(true);
+
+        Assert.True(tracker.IsEmpty);
+
+        await new RabbitMqAmqp10DeliveryHandle(context, null, CreateGuard(maxRetries: 1, messageId: "m1", tracker: tracker)).NackAsync(true);
+        context.Received(2).Requeue();
+        context.Received(1).Discard();
+    }
+
+    [Fact]
+    public async Task Amqp10Handle_DiscardFailsAtCap_KeepsExhaustedStateAndFallbackDoesNotRequeue()
+    {
+        var context = Substitute.For<IContext>();
+        var tracker = new RabbitMqRetryTracker();
+        var guard = CreateGuard(maxRetries: 0, messageId: "m1", tracker: tracker);
+        var handle = new RabbitMqAmqp10DeliveryHandle(context, null, guard);
+        var discardFails = true;
+        context.When(c => c.Discard()).Do(_ =>
+        {
+            if (discardFails)
+            {
+                throw new InvalidOperationException("link detached");
+            }
+        });
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => handle.NackAsync(requeue: true));
+
+        Assert.False(handle.IsSettled);
+        Assert.Equal(1, tracker.Count);
+
+        // The consumer's failure path settles through the same handle: still refused, now succeeds.
+        context.ClearReceivedCalls();
+        discardFails = false;
+        await handle.NackAsync(requeue: true);
+
+        context.DidNotReceive().Requeue();
+        context.Received(1).Discard();
+        Assert.True(handle.IsSettled);
+        Assert.True(tracker.IsEmpty);
+    }
+
+    [Fact]
+    public async Task Amqp091Handle_RejectedNackFailsAtCap_KeepsExhaustedStateAndFallbackDoesNotRequeue()
+    {
+        var channel = Substitute.For<IChannel>();
+        var tracker = new RabbitMqRetryTracker();
+        var guard = CreateGuard(maxRetries: 0, messageId: "m1", tracker: tracker);
+        var handle = new RabbitMqDeliveryHandle(channel, 7, Substitute.For<IRabbitMqSerializer>(), guard);
+        channel.BasicNackAsync(7, false, false, Arg.Any<CancellationToken>())
+            .Returns(ValueTask.FromException(new OperationCanceledException()));
+
+        await Assert.ThrowsAsync<OperationCanceledException>(async () => await handle.NackAsync(requeue: true));
+
+        Assert.False(handle.IsSettled);
+        Assert.Equal(1, tracker.Count);
+
+        // Failure fallback: same guard decision, so it is rejected without requeue and history is then cleared.
+        Assert.False(guard.TryBeginRetry());
+        channel.BasicNackAsync(7, false, false, Arg.Any<CancellationToken>()).Returns(ValueTask.CompletedTask);
+        await handle.NackAsync(requeue: true);
+
+        await channel.DidNotReceive().BasicNackAsync(7, false, true, Arg.Any<CancellationToken>());
+        Assert.True(handle.IsSettled);
+        Assert.True(tracker.IsEmpty);
+    }
+
+    [Fact]
+    public async Task Amqp091Handle_FailedRequeueSettlementThenFallback_ChargesDeliveryOnce()
+    {
+        var channel = Substitute.For<IChannel>();
+        var tracker = new RabbitMqRetryTracker();
+        var guard = CreateGuard(maxRetries: 1, messageId: "m1", tracker: tracker);
+        var handle = new RabbitMqDeliveryHandle(channel, 7, Substitute.For<IRabbitMqSerializer>(), guard);
+        channel.BasicNackAsync(7, false, true, Arg.Any<CancellationToken>())
+            .Returns(ValueTask.FromException(new OperationCanceledException()));
+
+        await Assert.ThrowsAsync<OperationCanceledException>(async () => await handle.NackAsync(requeue: true));
+        Assert.True(guard.TryBeginRetry());
+
+        Assert.False(CreateGuard(maxRetries: 1, messageId: "m1", tracker: tracker).TryBeginRetry());
+    }
+
+    [Fact]
+    public async Task Amqp091Handle_RetryThenTerminalNackWithoutRequeue_NextMessageStartsAtZero()
+    {
+        var channel = Substitute.For<IChannel>();
+        var tracker = new RabbitMqRetryTracker();
+        var serializer = Substitute.For<IRabbitMqSerializer>();
+
+        await new RabbitMqDeliveryHandle(channel, 1, serializer, CreateGuard(maxRetries: 1, messageId: "m1", tracker: tracker)).NackAsync(requeue: true);
+        Assert.Equal(1, tracker.Count);
+
+        await new RabbitMqDeliveryHandle(channel, 2, serializer, CreateGuard(maxRetries: 1, messageId: "m1", tracker: tracker)).NackAsync(requeue: false);
+        Assert.True(tracker.IsEmpty);
+
+        Assert.True(CreateGuard(maxRetries: 1, messageId: "m1", tracker: tracker).TryBeginRetry());
+    }
+
+    [Fact]
+    public void Tracker_ExpiredEntry_RestartsAtZeroWithoutEviction()
+    {
+        var time = new ManualTimeProvider();
+        var tracker = new RabbitMqRetryTracker(time);
+
+        Assert.Equal(1, tracker.RecordRetry("a"));
+        Assert.Equal(2, tracker.RecordRetry("a"));
+        time.Advance(RabbitMqRetryTracker.EntryLifetime + TimeSpan.FromSeconds(1));
+
+        Assert.Equal(1, tracker.RecordRetry("a"));
+        Assert.Equal(2, tracker.RecordRetry("a"));
+    }
+
+    [Fact]
+    public void Tracker_OverCapacity_StaysBoundedEvictsExpiredFirstThenOldestAndWarns()
+    {
+        var time = new ManualTimeProvider();
+        var logger = new ListLogger();
+        var tracker = new RabbitMqRetryTracker(time, maxTrackedMessages: 100);
+
+        tracker.RecordRetry("expired-1");
+        tracker.RecordRetry("expired-2");
+        time.Advance(RabbitMqRetryTracker.EntryLifetime + TimeSpan.FromMinutes(1));
+
+        for (var i = 0; i < 98; i++)
+        {
+            tracker.RecordRetry($"live-{i}", logger);
+            time.Advance(TimeSpan.FromSeconds(1));
+        }
+
+        // 100 entries now (2 expired + 98 live); exceeding the cap evicts the expired ones without a warning.
+        tracker.RecordRetry("live-98", logger);
+        Assert.True(tracker.Count <= 100);
+        Assert.DoesNotContain(logger.Entries, e => e.Level == LogLevel.Warning);
+        Assert.Equal(1, tracker.RecordRetry("expired-1", logger));
+
+        // Only live entries are left now, so further growth evicts live histories oldest first and warns.
+        for (var i = 0; i < 300; i++)
+        {
+            tracker.RecordRetry($"more-{i}", logger);
+            time.Advance(TimeSpan.FromSeconds(1));
+            Assert.True(tracker.Count <= 101);
+        }
+
+        Assert.Contains(logger.Entries, e => e.Level == LogLevel.Warning && e.Message.Contains("over capacity"));
+        Assert.Equal(1, tracker.RecordRetry("live-0", logger));
+    }
+
+    [Fact]
+    public void Tracker_OverCapacity_StaysBounded()
+    {
+        var tracker = new RabbitMqRetryTracker(maxTrackedMessages: 10);
+
+        for (var i = 0; i < 50; i++)
+        {
+            tracker.RecordRetry($"k-{i}");
+            Assert.True(tracker.Count <= 11);
+        }
+    }
+
+    [Fact]
+    public async Task Tracker_ConcurrentRecordsWithoutEviction_CountExactly()
+    {
+        var tracker = new RabbitMqRetryTracker();
+
+        await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Task.Run(() =>
+        {
+            for (var i = 0; i < 1_000; i++)
+            {
+                tracker.RecordRetry("k");
+            }
+        })));
+
+        Assert.Equal(8_001, tracker.RecordRetry("k"));
+    }
+
+    [Fact]
+    public async Task Tracker_ConcurrentRecordsAndEvictions_StayBoundedAndCountExactly()
+    {
+        var tracker = new RabbitMqRetryTracker(maxTrackedMessages: 200);
+        const int hotRetries = 2_000;
+
+        var hot = Task.Run(() => Parallel.For(0, hotRetries, _ => tracker.RecordRetry("hot")));
+        var churn = Enumerable.Range(0, 8).Select(worker => Task.Run(() =>
+        {
+            for (var i = 0; i < 2_000; i++)
+            {
+                tracker.RecordRetry($"w{worker}-{i}");
+            }
+        })).ToArray();
+
+        await Task.WhenAll(churn.Append(hot));
+
+        Assert.True(tracker.Count <= 200 + 16);
+        var next = tracker.RecordRetry("hot");
+        // The hot key is only protected from the just-recorded eviction, so it may legitimately be evicted and
+        // restarted under churn; it must never exceed the number of recordings.
+        Assert.InRange(next, 1, hotRetries + 1);
     }
 
     [Fact]
@@ -242,7 +559,7 @@ public sealed class RabbitMqRetryGuardTests
     private static RabbitMqRetryGuard CreateGuard
     (
         int? maxRetries,
-        string? messageId,
+        object? messageId,
         byte[]? body = null,
         int warningThreshold = 0,
         ILogger? logger = null,

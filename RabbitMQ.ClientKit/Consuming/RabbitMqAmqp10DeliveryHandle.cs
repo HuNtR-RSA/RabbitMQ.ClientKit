@@ -62,6 +62,7 @@ public sealed class RabbitMqAmqp10DeliveryHandle(IContext context, bool? support
         else
         {
             _context.Discard();
+            _retryGuard?.Complete();
         }
 
         MarkSettled();
@@ -93,6 +94,7 @@ public sealed class RabbitMqAmqp10DeliveryHandle(IContext context, bool? support
         else
         {
             _context.Discard();
+            _retryGuard?.Complete();
         }
 
         MarkSettled();
@@ -111,6 +113,7 @@ public sealed class RabbitMqAmqp10DeliveryHandle(IContext context, bool? support
         else
         {
             _context.Discard();
+            _retryGuard?.Complete();
         }
 
         MarkSettled();

@@ -31,6 +31,25 @@ public sealed class RabbitMqConsumer
     private readonly RabbitMqRetryTracker _retryTracker = new();
 
     /// <summary>
+    /// Initializes a consumer without a logger. Kept so code compiled against earlier versions keeps binding.
+    /// </summary>
+    /// <param name="consumerChannelProvider">The consumer channel provider.</param>
+    /// <param name="serializer">The payload serializer.</param>
+    /// <param name="amqp10ConnectionManager">The optional AMQP 1.0 connection manager.</param>
+    public RabbitMqConsumer
+    (
+        IRabbitMqConsumerChannelProvider consumerChannelProvider,
+        IRabbitMqSerializer serializer,
+        IRabbitMqAmqp10ConnectionManager? amqp10ConnectionManager
+    ) : this(consumerChannelProvider, serializer, amqp10ConnectionManager, null)
+    {
+    }
+
+    internal ILogger? Logger => _logger;
+
+    internal RabbitMqRetryTracker RetryTracker => _retryTracker;
+
+    /// <summary>
     /// Subscribes to a queue and dispatches deliveries to the provided handler.
     /// </summary>
     /// <typeparam name="T">The payload type.</typeparam>
@@ -202,8 +221,14 @@ public sealed class RabbitMqConsumer
         {
             if (!options.AutoAck && !(delivery?.IsSettled ?? false) && channel.IsOpen)
             {
+                // The guard remembers its decision, so a settlement that already charged this delivery
+                // (and then failed) is not charged again here.
                 var requeue = options.RequeueOnFailure && (guard?.TryBeginRetry() ?? true);
                 await channel.BasicNackAsync(args.DeliveryTag, false, requeue, CancellationToken.None);
+                if (!requeue)
+                {
+                    guard?.Complete();
+                }
             }
 
             throw;
@@ -220,7 +245,7 @@ public sealed class RabbitMqConsumer
     )
     {
         var body = ReadBody(message);
-        var guard = CreateRetryGuard(options, TryGet(message.MessageId)?.ToString(), body);
+        var guard = CreateRetryGuard(options, TryGet(message.MessageId), body);
         var delivery = options.AutoAck
             ? null
             : new RabbitMqAmqp10DeliveryHandle(context, ResolveDelayedRetrySupport(options), guard);
@@ -255,7 +280,7 @@ public sealed class RabbitMqConsumer
         }
     }
 
-    private RabbitMqRetryGuard? CreateRetryGuard(RabbitMqConsumerOptions options, string? messageId, ReadOnlyMemory<byte> body)
+    private RabbitMqRetryGuard? CreateRetryGuard(RabbitMqConsumerOptions options, object? messageId, ReadOnlyMemory<byte> body)
         => options.TracksRetries(_logger is not null)
             ? new RabbitMqRetryGuard
             (
@@ -289,7 +314,13 @@ public sealed class RabbitMqConsumer
                 guard?.Complete();
                 break;
             case RabbitMqConsumeDisposition.Requeue:
-                await channel.BasicNackAsync(deliveryTag, false, guard?.TryBeginRetry() ?? true, cancellationToken);
+                var requeue = guard?.TryBeginRetry() ?? true;
+                await channel.BasicNackAsync(deliveryTag, false, requeue, cancellationToken);
+                if (!requeue)
+                {
+                    guard?.Complete();
+                }
+
                 break;
             case RabbitMqConsumeDisposition.Handled:
                 break;

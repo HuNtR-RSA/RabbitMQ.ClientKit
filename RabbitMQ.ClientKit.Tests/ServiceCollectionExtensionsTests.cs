@@ -1,10 +1,14 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
 using RabbitMQ.ClientKit.Channel;
 using RabbitMQ.ClientKit.ChannelPooling;
 using RabbitMQ.ClientKit.Configuration;
 using RabbitMQ.ClientKit.Connection;
 using RabbitMQ.ClientKit.Consuming;
+using RabbitMQ.ClientKit.DynamicConfiguration;
 using RabbitMQ.ClientKit.Publishing;
 using RabbitMQ.ClientKit.Serialization;
 
@@ -144,6 +148,122 @@ public sealed class ServiceCollectionExtensionsTests
         Assert.IsType<PooledProducerChannelProvider>(producerChannelProvider);
         Assert.IsType<ReusableConsumerChannelProvider>(consumerChannelProvider);
         Assert.NotNull(client);
+    }
+
+    [Fact]
+    public async Task AddRabbitMqClient_WithLoggerFactory_PropagatesLoggerToConsumers()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<ILoggerFactory>(NullLoggerFactory.Instance);
+        services.AddRabbitMqClient(new RabbitMqConnectionOptions { HostName = "localhost" });
+
+        await using var provider = services.BuildServiceProvider();
+
+        Assert.NotNull(provider.GetRequiredService<RabbitMqConsumer>().Logger);
+        Assert.NotNull(provider.GetRequiredService<RabbitMqClient>().Consumer.Logger);
+    }
+
+    [Fact]
+    public async Task AddRabbitMqClient_WithoutLoggerFactory_LeavesLoggerNull()
+    {
+        var services = new ServiceCollection();
+        services.AddRabbitMqClient(new RabbitMqConnectionOptions { HostName = "localhost" });
+
+        await using var provider = services.BuildServiceProvider();
+
+        Assert.Null(provider.GetRequiredService<RabbitMqConsumer>().Logger);
+        Assert.Null(provider.GetRequiredService<RabbitMqClient>().Consumer.Logger);
+    }
+
+    [Fact]
+    public async Task AddNamedRabbitMqClient_WithLoggerFactory_PropagatesLoggerToConsumers()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<ILoggerFactory>(NullLoggerFactory.Instance);
+        services.AddNamedRabbitMqClient("orders", new RabbitMqConnectionOptions { HostName = "localhost" });
+
+        await using var provider = services.BuildServiceProvider();
+
+        Assert.NotNull(provider.GetRequiredKeyedService<RabbitMqConsumer>("orders").Logger);
+        Assert.NotNull(provider.GetRequiredKeyedService<RabbitMqClient>("orders").Consumer.Logger);
+    }
+
+    [Fact]
+    public async Task AddPooledRabbitMqClient_WithLoggerFactory_PropagatesLoggerToConsumers()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<ILoggerFactory>(NullLoggerFactory.Instance);
+        services.AddPooledRabbitMqClient(new RabbitMqConnectionOptions { HostName = "localhost" });
+
+        await using var provider = services.BuildServiceProvider();
+
+        Assert.NotNull(provider.GetRequiredService<RabbitMqConsumer>().Logger);
+        Assert.NotNull(provider.GetRequiredService<RabbitMqClient>().Consumer.Logger);
+    }
+
+    [Fact]
+    public async Task AddNamedPooledRabbitMqClient_WithLoggerFactory_PropagatesLoggerToConsumers()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<ILoggerFactory>(NullLoggerFactory.Instance);
+        services.AddNamedPooledRabbitMqClient("payments", new RabbitMqConnectionOptions { HostName = "localhost" });
+
+        await using var provider = services.BuildServiceProvider();
+
+        Assert.NotNull(provider.GetRequiredKeyedService<RabbitMqConsumer>("payments").Logger);
+        Assert.NotNull(provider.GetRequiredKeyedService<RabbitMqClient>("payments").Consumer.Logger);
+    }
+
+    [Fact]
+    public async Task AddNamedPooledRabbitMqClient_WithoutLoggerFactory_LeavesLoggerNull()
+    {
+        var services = new ServiceCollection();
+        services.AddNamedPooledRabbitMqClient("payments", new RabbitMqConnectionOptions { HostName = "localhost" });
+
+        await using var provider = services.BuildServiceProvider();
+
+        Assert.Null(provider.GetRequiredKeyedService<RabbitMqConsumer>("payments").Logger);
+        Assert.Null(provider.GetRequiredKeyedService<RabbitMqClient>("payments").Consumer.Logger);
+    }
+
+    [Fact]
+    public async Task AddDynamicRabbitMqClientKit_WithLoggerFactory_PropagatesLoggerToCreatedClients()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<ILoggerFactory>(NullLoggerFactory.Instance);
+        services.AddDynamicRabbitMqClientKit(_ => Substitute.For<IRabbitMqDynamicConfigurationSource>());
+
+        await using var provider = services.BuildServiceProvider();
+        await using var client = provider.GetRequiredService<IRabbitMqDynamicClientActivator>()
+            .CreateClient("main", new RabbitMqConnectionOptions { HostName = "localhost" });
+
+        Assert.NotNull(client.Consumer.Logger);
+    }
+
+    [Fact]
+    public async Task AddDynamicRabbitMqClientKit_WithoutLoggerFactory_CreatesClientsWithoutLogger()
+    {
+        var services = new ServiceCollection();
+        services.AddDynamicRabbitMqClientKit(_ => Substitute.For<IRabbitMqDynamicConfigurationSource>());
+
+        await using var provider = services.BuildServiceProvider();
+        await using var client = provider.GetRequiredService<IRabbitMqDynamicClientActivator>()
+            .CreateClient("main", new RabbitMqConnectionOptions { HostName = "localhost" });
+
+        Assert.Null(client.Consumer.Logger);
+    }
+
+    [Fact]
+    public void PublicConstructors_FromEarlierVersions_StillExist()
+    {
+        Assert.NotNull(typeof(RabbitMqConsumer).GetConstructor(
+            [typeof(IRabbitMqConsumerChannelProvider), typeof(IRabbitMqSerializer), typeof(IRabbitMqAmqp10ConnectionManager)]));
+        Assert.NotNull(typeof(RabbitMqClient).GetConstructor([typeof(RabbitMqConnectionOptions), typeof(IRabbitMqSerializer)]));
+        Assert.NotNull(typeof(RabbitMqClient).GetConstructor(
+        [
+            typeof(IRabbitMqConnectionManager), typeof(IRabbitMqSerializer), typeof(IRabbitMqProducerChannelProvider),
+            typeof(IRabbitMqConsumerChannelProvider), typeof(bool), typeof(IRabbitMqAmqp10ConnectionManager)
+        ]));
     }
 
     [Fact]

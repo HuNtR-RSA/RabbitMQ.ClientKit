@@ -146,7 +146,12 @@ var result = await client.PublishBatchAsync
 
 ### Unroutable messages
 
-With `PublisherConfirms = true`, a message that the exchange cannot route to any queue is still *confirmed* by the broker, so `PublishAsync` returns normally and the message is silently dropped. Set `ThrowOnUnroutable = true` to make this an error: the publish is sent as `mandatory` and a returned message throws `PublishReturnException` (reply code `312 NO_ROUTE`) on AMQP 0-9-1; an AMQP 1.0 (delayed) publish that the broker releases throws `InvalidOperationException`. `ThrowOnUnroutable` requires `PublisherConfirms = true` (otherwise validation throws), and setting `Mandatory = true` alone has the same effect on 0-9-1. The default is `false` to keep existing behaviour; enabling it is recommended for confirmed publishes where loss matters.
+With `PublisherConfirms = true`, a message that the exchange cannot route to any queue is still *confirmed* by the broker, so `PublishAsync` returns normally and the message is silently dropped. Set `ThrowOnUnroutable = true` to make this an error. The behaviour depends on the protocol used for the publish:
+
+- **AMQP 0-9-1** (regular publishes): the publish is sent as `mandatory` and a returned message throws `PublishReturnException` (reply code `312 NO_ROUTE`). This needs publisher confirms, so `ThrowOnUnroutable` without `PublisherConfirms = true` fails validation with `InvalidOperationException`. `Mandatory = true` only has the same effect when `PublisherConfirms = true` as well; without confirms the broker's `basic.return` is not awaited and the message is still dropped silently.
+- **AMQP 1.0** (scheduled/delayed publishes via `Delay` or `DeliverAt`): there is no `PublisherConfirms` switch because every publish has an outcome. `ThrowOnUnroutable` is therefore accepted without it, and a publish that the broker releases (not routed) throws `InvalidOperationException`.
+
+The default is `false` to keep existing behaviour; enabling it is recommended for confirmed publishes where loss matters.
 
 ```csharp
 new RabbitMqPublishOptions
@@ -367,7 +372,14 @@ new RabbitMqConsumerOptions
 }
 ```
 
-Limits to be aware of: counts are held in memory per consumer instance, keyed by queue plus `MessageId` (a body hash is used when there is no `MessageId`). They reset on restart and are not shared between competing consumers, so the true cap across a fleet can be higher. The toolkit does not add a time-based backoff, because holding a delivery unacknowledged would block the prefetch slot; use `DelayRetryAsync` (AMQP 1.0, quorum) when you need a delay. The cap needs a dead-letter exchange on the queue, otherwise the rejected message is simply discarded.
+Limits to be aware of: counts are held in memory per consumer instance. They reset on restart and are not shared between competing consumers, so the true cap across a fleet can be higher. The toolkit does not add a time-based backoff, because holding a delivery unacknowledged would block the prefetch slot; use `DelayRetryAsync` (AMQP 1.0, quorum) when you need a delay. The cap needs a dead-letter exchange on the queue, otherwise the rejected message is simply discarded.
+
+How messages are identified and how the counters behave:
+
+- The key is a SHA-256 digest of the queue name plus the **typed** `MessageId` (string, binary, GUID or unsigned 64-bit integer on AMQP 1.0; string on AMQP 0-9-1), or of the queue name plus the body when there is no `MessageId`. A string `"1"` and the number `1` are different messages, and binary ids are compared by content. Only the fixed-size digest is stored, so large ids or bodies do not grow memory.
+- Messages that genuinely share an id, and messages without an id that have identical bodies, share one counter.
+- A retry is charged once per delivery, even when a failed settlement is followed by the failure fallback. The history is cleared when a terminal settlement succeeds (ack, reject, discard, or a nack without requeue); when the cap is reached the exhausted state is kept until the rejection actually succeeds.
+- At most 10,000 distinct messages are tracked and an entry expires after one hour without a retry. Under capacity pressure expired entries are evicted first, then the least recently seen ones, and a warning is logged when live histories are evicted while `MaxRequeueAttempts` is set. An evicted message starts again from zero, so the cap is best effort under that load.
 
 ## Consumer behavior
 

@@ -1,15 +1,17 @@
 using System.Text.Json;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
 using RabbitMQ.ClientKit.Configuration;
+using RabbitMQ.ClientKit.Consuming;
 
 namespace RabbitMQ.ClientKit.DynamicConfiguration;
 
-internal sealed class DefaultRabbitMqDynamicClientActivator : IRabbitMqDynamicClientActivator
+internal sealed class DefaultRabbitMqDynamicClientActivator(ILoggerFactory? loggerFactory = null) : IRabbitMqDynamicClientActivator
 {
     public RabbitMqClient CreateClient(string? connectionName, RabbitMqConnectionOptions connectionOptions)
     {
         ArgumentNullException.ThrowIfNull(connectionOptions);
-        return new RabbitMqClient(connectionOptions);
+        return new RabbitMqClient(connectionOptions, null, loggerFactory?.CreateLogger<RabbitMqConsumer>());
     }
 }
 
