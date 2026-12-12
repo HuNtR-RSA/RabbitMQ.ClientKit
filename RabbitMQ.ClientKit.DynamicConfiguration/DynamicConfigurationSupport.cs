@@ -431,6 +431,8 @@ internal sealed class RabbitMqPublishOptionsModel
 
     public TimeSpan? Delay { get; set; }
 
+    public DateTimeOffset? DeliverAt { get; set; }
+
     public RabbitMqMessagePropertiesModel? Properties { get; set; }
 
     public RabbitMqTopologyOptionsModel? Topology { get; set; }
