@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 using RabbitMQ.ClientKit.Channel;
 using RabbitMQ.ClientKit.Configuration;
 using RabbitMQ.ClientKit.Connection;
@@ -42,7 +43,8 @@ public static class ServiceCollectionExtensions
                 new RabbitMqPublisher
                 (
                     sp.GetRequiredService<IRabbitMqProducerChannelProvider>(),
-                    sp.GetRequiredService<IRabbitMqSerializer>()
+                    sp.GetRequiredService<IRabbitMqSerializer>(),
+                    sp.GetRequiredService<IRabbitMqAmqp10ConnectionManager>()
                 )
         );
         services.TryAddSingleton<RabbitMqConsumer>
@@ -52,7 +54,8 @@ public static class ServiceCollectionExtensions
                 (
                     sp.GetRequiredService<IRabbitMqConsumerChannelProvider>(),
                     sp.GetRequiredService<IRabbitMqSerializer>(),
-                    sp.GetRequiredService<IRabbitMqAmqp10ConnectionManager>()
+                    sp.GetRequiredService<IRabbitMqAmqp10ConnectionManager>(),
+                    sp.GetService<ILoggerFactory>()?.CreateLogger<RabbitMqConsumer>()
                 )
         );
         services.TryAddSingleton<RabbitMqClient>
@@ -64,7 +67,8 @@ public static class ServiceCollectionExtensions
                     sp.GetRequiredService<IRabbitMqSerializer>(), 
                     sp.GetRequiredService<IRabbitMqProducerChannelProvider>(), 
                     sp.GetRequiredService<IRabbitMqConsumerChannelProvider>(),
-                    amqp10ConnectionManager: sp.GetRequiredService<IRabbitMqAmqp10ConnectionManager>()
+                    amqp10ConnectionManager: sp.GetRequiredService<IRabbitMqAmqp10ConnectionManager>(),
+                    logger: sp.GetService<ILoggerFactory>()?.CreateLogger<RabbitMqConsumer>()
                 )
         );
 
@@ -118,7 +122,8 @@ public static class ServiceCollectionExtensions
                 new RabbitMqPublisher
                 (
                     sp.GetRequiredKeyedService<IRabbitMqProducerChannelProvider>(key),
-                    sp.GetRequiredKeyedService<IRabbitMqSerializer>(key)
+                    sp.GetRequiredKeyedService<IRabbitMqSerializer>(key),
+                    sp.GetRequiredKeyedService<IRabbitMqAmqp10ConnectionManager>(key)
                 )
         );
         services.AddKeyedSingleton<RabbitMqConsumer>
@@ -129,7 +134,8 @@ public static class ServiceCollectionExtensions
                 (
                     sp.GetRequiredKeyedService<IRabbitMqConsumerChannelProvider>(key),
                     sp.GetRequiredKeyedService<IRabbitMqSerializer>(key),
-                    sp.GetRequiredKeyedService<IRabbitMqAmqp10ConnectionManager>(key)
+                    sp.GetRequiredKeyedService<IRabbitMqAmqp10ConnectionManager>(key),
+                    sp.GetService<ILoggerFactory>()?.CreateLogger<RabbitMqConsumer>()
                 )
         );
         services.AddKeyedSingleton<RabbitMqClient>
@@ -142,7 +148,8 @@ public static class ServiceCollectionExtensions
                     sp.GetRequiredKeyedService<IRabbitMqSerializer>(key),
                     sp.GetRequiredKeyedService<IRabbitMqProducerChannelProvider>(key),
                     sp.GetRequiredKeyedService<IRabbitMqConsumerChannelProvider>(key),
-                    amqp10ConnectionManager: sp.GetRequiredKeyedService<IRabbitMqAmqp10ConnectionManager>(key)
+                    amqp10ConnectionManager: sp.GetRequiredKeyedService<IRabbitMqAmqp10ConnectionManager>(key),
+                    logger: sp.GetService<ILoggerFactory>()?.CreateLogger<RabbitMqConsumer>()
                 )
         );
 

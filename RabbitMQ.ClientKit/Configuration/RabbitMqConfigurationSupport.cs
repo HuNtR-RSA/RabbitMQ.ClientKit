@@ -177,6 +177,12 @@ internal sealed class RabbitMqPublishOptionsConfiguration
 
     public bool Mandatory { get; set; }
 
+    public bool ThrowOnUnroutable { get; set; }
+
+    public TimeSpan? Delay { get; set; }
+
+    public DateTimeOffset? DeliverAt { get; set; }
+
     public RabbitMqMessagePropertiesConfiguration? Properties { get; set; }
 
     public RabbitMqTopologyOptionsConfiguration? Topology { get; set; }
@@ -192,6 +198,9 @@ internal sealed class RabbitMqPublishOptionsConfiguration
             RoutingKey = RoutingKey,
             QueueName = QueueName,
             Mandatory = Mandatory,
+            ThrowOnUnroutable = ThrowOnUnroutable,
+            Delay = Delay,
+            DeliverAt = DeliverAt,
             Properties = Properties?.ToOptions(),
             Topology = Topology?.ToOptions(),
             PublisherConfirms = PublisherConfirms,
@@ -219,6 +228,10 @@ internal sealed class RabbitMqConsumerOptionsConfiguration
 
     public bool RequeueOnFailure { get; set; } = true;
 
+    public int? MaxRequeueAttempts { get; set; }
+
+    public int RequeueWarningThreshold { get; set; } = 10;
+
     public Dictionary<string, object?>? Arguments { get; set; }
 
     public RabbitMqTopologyOptionsConfiguration? Topology { get; set; }
@@ -237,6 +250,8 @@ internal sealed class RabbitMqConsumerOptionsConfiguration
             Exclusive = Exclusive,
             NoLocal = NoLocal,
             RequeueOnFailure = RequeueOnFailure,
+            MaxRequeueAttempts = MaxRequeueAttempts,
+            RequeueWarningThreshold = RequeueWarningThreshold,
             Arguments = Arguments,
             Topology = Topology?.ToOptions(),
             Protocol = Protocol
@@ -253,6 +268,8 @@ internal sealed class RabbitMqConsumerOptionsConfiguration
             options.Exclusive ||
             options.NoLocal ||
             !options.RequeueOnFailure ||
+            options.MaxRequeueAttempts is not null ||
+            options.RequeueWarningThreshold != 10 ||
             options.Arguments is not null ||
             options.Topology is not null ||
             options.Protocol != RabbitMqConsumerProtocol.Amqp091;

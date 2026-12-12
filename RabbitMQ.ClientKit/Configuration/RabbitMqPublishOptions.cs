@@ -26,9 +26,33 @@ public sealed class RabbitMqPublishOptions
     public bool Mandatory { get; init; }
 
     /// <summary>
+    /// Gets a value indicating whether a publish that no queue accepts should fail with
+    /// <see cref="RabbitMQ.Client.Exceptions.PublishException" /> (broker reply <c>312 NO_ROUTE</c>) instead of
+    /// completing normally. Requires <see cref="PublisherConfirms" />, because the broker's return can only be
+    /// surfaced as an exception on a confirm-tracking channel. Implies <see cref="Mandatory" />.
+    /// Defaults to <see langword="false" /> so existing publishers keep their behavior; enable it whenever a
+    /// silently dropped message would be a bug. AMQP 1.0 (delayed) publishes always fail when the broker
+    /// releases an unroutable message.
+    /// </summary>
+    public bool ThrowOnUnroutable { get; init; }
+
+    /// <summary>
     /// Gets the message properties applied to the outgoing publication.
     /// </summary>
     public RabbitMqMessageProperties? Properties { get; init; }
+
+    /// <summary>
+    /// Gets the delay before a published message becomes available for delivery.
+    /// Delayed publishing uses AMQP 1.0 and RabbitMQ's
+    /// <c>x-opt-delivery-time</c> message annotation on a quorum queue.
+    /// </summary>
+    public TimeSpan? Delay { get; init; }
+
+    /// <summary>
+    /// Gets the absolute time at which the published message should become available for delivery.
+    /// <see cref="Delay" /> takes precedence when both values are set.
+    /// </summary>
+    public DateTimeOffset? DeliverAt { get; init; }
 
     /// <summary>
     /// Gets the topology that should be declared before publishing.
@@ -59,11 +83,31 @@ public sealed class RabbitMqPublishOptions
             : string.Empty;
     }
 
+    internal bool HasScheduledDelivery => Delay.HasValue || DeliverAt.HasValue;
+
+    internal bool EffectiveMandatory => Mandatory || ThrowOnUnroutable;
+
+    internal DateTimeOffset ResolveDeliveryTime(DateTimeOffset nowUtc)
+        => Delay.HasValue
+            ? nowUtc.Add(Delay.Value)
+            : DeliverAt ?? throw new InvalidOperationException("A delayed delivery time is required.");
+
     internal void Validate()
     {
         if (string.IsNullOrWhiteSpace(ExchangeName) && string.IsNullOrWhiteSpace(RoutingKey) && string.IsNullOrWhiteSpace(QueueName))
         {
             throw new InvalidOperationException("Publishing requires an exchange, a routing key, or a queue name.");
         }
+
+        if (Delay < TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(Delay), Delay, "Publish delay cannot be negative.");
+        }
+
+        if (ThrowOnUnroutable && !PublisherConfirms && !HasScheduledDelivery)
+        {
+            throw new InvalidOperationException("ThrowOnUnroutable requires PublisherConfirms so the broker's return can be surfaced.");
+        }
     }
+
 }

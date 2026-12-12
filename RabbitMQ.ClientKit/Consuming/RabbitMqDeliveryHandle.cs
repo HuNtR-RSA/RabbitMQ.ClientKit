@@ -17,7 +17,14 @@ public sealed class RabbitMqDeliveryHandle
 {
     private readonly IChannel _channel = channel ?? throw new ArgumentNullException(nameof(channel));
     private readonly IRabbitMqSerializer _serializer = serializer ?? throw new ArgumentNullException(nameof(serializer));
+    private readonly RabbitMqRetryGuard? _retryGuard;
     private int _settled;
+
+    internal RabbitMqDeliveryHandle(IChannel channel, ulong deliveryTag, IRabbitMqSerializer serializer, RabbitMqRetryGuard? retryGuard)
+        : this(channel, deliveryTag, serializer)
+    {
+        _retryGuard = retryGuard;
+    }
 
     /// <inheritdoc />
     public bool IsSettled => Volatile.Read(ref _settled) == 1;
@@ -42,6 +49,7 @@ public sealed class RabbitMqDeliveryHandle
     public async Task AckAsync(CancellationToken cancellationToken = default)
     {
         await _channel.BasicAckAsync(deliveryTag, false, cancellationToken);
+        _retryGuard?.Complete();
         Interlocked.Exchange(ref _settled, 1);
     }
 
@@ -49,13 +57,26 @@ public sealed class RabbitMqDeliveryHandle
     public async Task RejectAsync(CancellationToken cancellationToken = default)
     {
         await _channel.BasicRejectAsync(deliveryTag, false, cancellationToken);
+        _retryGuard?.Complete();
         Interlocked.Exchange(ref _settled, 1);
     }
 
     /// <inheritdoc />
     public async Task NackAsync(bool requeue = true, CancellationToken cancellationToken = default)
     {
+        if (requeue && _retryGuard is not null && !_retryGuard.TryBeginRetry())
+        {
+            requeue = false;
+        }
+
         await _channel.BasicNackAsync(deliveryTag, false, requeue, cancellationToken);
+
+        if (!requeue)
+        {
+            // Terminal settlement succeeded: only now is it safe to drop the (possibly exhausted) history.
+            _retryGuard?.Complete();
+        }
+
         Interlocked.Exchange(ref _settled, 1);
     }
 
@@ -85,6 +106,7 @@ public sealed class RabbitMqDeliveryHandle
 
     private async Task PublishCoreAsync(ReadOnlyMemory<byte> body, RabbitMqPublishOptions options, CancellationToken cancellationToken)
     {
+        ThrowIfDelayed(options);
         await InitializeTopologyAsync(options, cancellationToken);
 
         var properties = options.Properties?.ToBasicProperties() ?? new BasicProperties { Persistent = true };
@@ -97,7 +119,7 @@ public sealed class RabbitMqDeliveryHandle
         (
             options.ExchangeName,
             options.ResolveRoutingKey(),
-            options.Mandatory,
+            options.EffectiveMandatory,
             properties,
             body,
             cancellationToken
@@ -110,6 +132,7 @@ public sealed class RabbitMqDeliveryHandle
         RabbitMqPublishOptions options,
         CancellationToken cancellationToken)
     {
+        ThrowIfDelayed(options);
         var replacementAttempted = false;
         var replacementConfirmed = false;
 
@@ -127,7 +150,7 @@ public sealed class RabbitMqDeliveryHandle
             (
                 options.ExchangeName,
                 options.ResolveRoutingKey(),
-                options.Mandatory,
+                options.EffectiveMandatory,
                 properties,
                 body,
                 cancellationToken
@@ -169,4 +192,13 @@ public sealed class RabbitMqDeliveryHandle
         => options.Topology is null
             ? Task.CompletedTask
             : RabbitMqTopologyInitializer.InitializeAsync(_channel, options.Topology, cancellationToken);
+
+    private static void ThrowIfDelayed(RabbitMqPublishOptions options)
+    {
+        if (options.HasScheduledDelivery)
+        {
+            throw new InvalidOperationException(
+                "Delayed replacement publishing requires RabbitMqClient.PublishAsync with an AMQP 1.0 connection.");
+        }
+    }
 }

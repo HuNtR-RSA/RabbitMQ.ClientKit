@@ -7,7 +7,11 @@
 - starting async consumers with explicit ack, reject, or requeue behavior
 - swapping channel-management strategies without changing producer or consumer code
 
-The current packaged release line targets **.NET 8** and uses **independent SemVer**.
+The current packaged release line (**3.0.0**) targets **.NET 10** (the current LTS) only and uses **independent SemVer**. .NET 8 is no longer targeted; 3.0.0 is a breaking release for that reason. It depends on `RabbitMQ.Client` 7.3.0 and `RabbitMQ.AMQP.Client` 1.5.0.
+
+### Two broker connections
+
+The toolkit speaks AMQP 0-9-1 for plain publishing and consuming and AMQP 1.0 for delayed publishing (`Delay` / `DeliverAt`) and for `RabbitMqConsumerProtocol.Amqp10` consumers. One TCP connection speaks one protocol, so the first AMQP 1.0 use opens a second connection named `<ClientProvidedName>.AMQP10` next to the regular `<ClientProvidedName>` connection. Expect both in the management UI and count them against connection limits.
 
 ## Packages
 
@@ -74,6 +78,38 @@ await using var subscription = await client.SubscribeAsync<dynamic>
 );
 ```
 
+## Delayed publishing
+
+Set `Delay` for a relative delay or `DeliverAt` for an absolute delivery time. These publish the message with RabbitMQ's AMQP 1.0 `x-opt-delivery-time` annotation. When both are set, `Delay` takes precedence. No delayed-message exchange plugin is required. This requires RabbitMQ 4.4+ and a quorum destination queue. RabbitMQ 4.3 supports this annotation for delayed retries, but ignores it on initial publication.
+
+```csharp
+await client.PublishAsync
+(
+    new { OrderId = 42, Status = "Created" },
+    new RabbitMqPublishOptions
+    {
+        QueueName = "orders.created",
+        Delay = TimeSpan.FromMinutes(5),
+        PublisherConfirms = true,
+        Topology = new RabbitMqTopologyOptions
+        {
+            Queue = new RabbitMqQueueOptions
+            {
+                Name = "orders.created"
+            }
+        }
+    }
+);
+```
+
+When `Delay` is used, the toolkit automatically adds `x-queue-type=quorum` to the primary `Topology.Queue` declaration, and to an exact `QueueName` match in `Topology.Queues`. It rejects explicitly configured non-quorum or non-durable destination queues. Auxiliary queues are unchanged. For an existing queue, no declaration occurs, so the queue must already be a durable quorum queue; RabbitMQ cannot change an existing queue type.
+
+`Delay` applies to single and batch publishes. The toolkit uses a dedicated AMQP 1.0 publisher and preserves supported AMQP properties and application headers (see the [property matrix](#message-properties-and-message-context)). This is separate from `DelayRetryAsync`: delayed publishing delays a **new publication**, while `DelayRetryAsync` holds and later redelivers the **same consumed message** using the same broker annotation.
+
+If you omit `x-queue-type` from the topology of a delayed publish, the destination queue is declared as a quorum queue. An explicit non-quorum `x-queue-type` (for example `classic`) makes the publish throw `InvalidOperationException` before anything is sent.
+
+A plain AMQP 0-9-1 publish that carries an `x-opt-delivery-time` entry in `RabbitMqMessageProperties.Headers` is also delayed by RabbitMQ 4.4+ when it lands on a quorum queue, because the broker converts the header to the annotation on the initial publication. Prefer `Delay` / `DeliverAt`, which validate the queue type and work on every supported path.
+
 ## Batch publishing and publisher confirms
 
 RabbitMQ.Client v7+ establishes publisher confirmations at channel creation (`CreateChannelOptions`). `RabbitMQ.ClientKit` enables confirm tracking on publisher channels with a configurable timeout (default 30s).
@@ -107,6 +143,25 @@ var result = await client.PublishBatchAsync
 | `Confirmed` | All messages were published successfully. When `PublisherConfirms = true`, this means the broker confirmed every message (or the batch was empty). Without that flag, it only means `BasicPublishAsync` completed without throwing. | Safe to commit when confirms were requested and received; otherwise treat as "publish call succeeded." |
 | `NotSent` | Failure occurred before the batch wrote its first publish frame (e.g. channel lease, topology declaration, or first-message serialization threw). | **Safe to roll back** database transactions. |
 | `Unconfirmed` | Failure occurred after at least one frame was written (e.g. publish or confirm timeout threw mid-batch). Contains `AttemptedCount` and `ConfirmedCount`. | **Do NOT roll back** transactions; broker may have received/queued messages. |
+
+### Unroutable messages
+
+With `PublisherConfirms = true`, a message that the exchange cannot route to any queue is still *confirmed* by the broker, so `PublishAsync` returns normally and the message is silently dropped. Set `ThrowOnUnroutable = true` to make this an error. The behaviour depends on the protocol used for the publish:
+
+- **AMQP 0-9-1** (regular publishes): the publish is sent as `mandatory` and a returned message throws `PublishReturnException` (reply code `312 NO_ROUTE`). This needs publisher confirms, so `ThrowOnUnroutable` without `PublisherConfirms = true` fails validation with `InvalidOperationException`. `Mandatory = true` only has the same effect when `PublisherConfirms = true` as well; without confirms the broker's `basic.return` is not awaited and the message is still dropped silently.
+- **AMQP 1.0** (scheduled/delayed publishes via `Delay` or `DeliverAt`): there is no `PublisherConfirms` switch because every publish has an outcome. `ThrowOnUnroutable` is therefore accepted without it, and a publish that the broker releases (not routed) throws `InvalidOperationException`.
+
+The default is `false` to keep existing behaviour; enabling it is recommended for confirmed publishes where loss matters.
+
+```csharp
+new RabbitMqPublishOptions
+{
+    ExchangeName = "orders",
+    RoutingKey = "orders.created",
+    PublisherConfirms = true,
+    ThrowOnUnroutable = true
+}
+```
 
 ## Raw publishing
 
@@ -181,9 +236,13 @@ This requires:
 - an **AMQP 1.0** consumer (`RabbitMqConsumerProtocol.Amqp10`)
 - a **quorum** queue (`x-queue-type=quorum`)
 
-Classic queues cannot apply a modified annotation. `RabbitMQ.Client` 7.2.2 AMQP 0-9-1 `BasicNackAsync` cannot carry `x-opt-delivery-time`; calling `DelayRetryAsync` on an AMQP 0-9-1 delivery handle throws `InvalidOperationException`. Putting `x-opt-delivery-time` on `RabbitMqMessageProperties.Headers` and republishing creates a different message and will not hold the original.
+Classic queues cannot apply a modified annotation. On RabbitMQ 4.x, the modified outcome is accepted but the classic queue redelivers immediately, effectively creating a tight retry loop. If the consumer topology explicitly declares a non-quorum `x-queue-type`, the toolkit throws `InvalidOperationException` from `DelayRetryAsync` before settlement. If no topology is supplied, the queue type is unknown to the toolkit and an explicitly pre-existing quorum queue remains the caller's responsibility.
 
-One TCP connection speaks one protocol, so AMQP 1.0 subscriptions use a dedicated connection. Quorum declaration stays on `RabbitMqQueueOptions.Arguments`. Explicit `DelayRetryAsync` does not require `x-delayed-retry-type`. Set `deliveryFailed: true` to increment the quorum delivery count.
+`RabbitMQ.Client` 7.3.0 AMQP 0-9-1 `BasicNackAsync` cannot carry `x-opt-delivery-time`; calling `DelayRetryAsync` on an AMQP 0-9-1 delivery handle throws `InvalidOperationException`. The `x-opt-delivery-time` header caveat applies to *this* method only: republishing a consumed message with that header creates a **different** message and does not hold the original. (An initial 0-9-1 publish carrying the header to a quorum queue on RabbitMQ 4.4+ is delayed; see [Delayed publishing](#delayed-publishing).)
+
+One TCP connection speaks one protocol, so AMQP 1.0 subscriptions use a dedicated connection (`<ClientProvidedName>.AMQP10`). Quorum declaration stays on `RabbitMqQueueOptions.Arguments`. Explicit `DelayRetryAsync` does not require `x-delayed-retry-type`. Set `deliveryFailed: true` to increment the quorum delivery count.
+
+**`deliveryFailed: false` is unbounded.** It leaves the delivery count untouched, so the queue's `x-delivery-limit` never dead-letters the message and a handler that always delays will loop forever. Either use `deliveryFailed: true`, or set `RabbitMqConsumerOptions.MaxRequeueAttempts` (see [Bounding retries](#bounding-retries-and-poison-messages)); once the cap is reached the delivery is discarded, so the queue's dead-letter exchange applies.
 
 ```csharp
 await using var subscription = await client.SubscribeAsync<OrderMessage>
@@ -295,6 +354,33 @@ var topology = new RabbitMqTopologyOptions
 
 Once a queue is configured with dead-lettering, returning `RabbitMqConsumeResult.Reject` or disabling requeue-on-failure will let RabbitMQ route the message to the broker-configured DLX/DLQ.
 
+### Bounding retries and poison messages
+
+A quorum queue's `x-delivery-limit` only counts redeliveries that the broker sees as *failed deliveries*. That is **not** the case for:
+
+- AMQP 0-9-1 `basic.nack`/`basic.reject` with `requeue=true`. This is what `RabbitMqConsumeResult.Requeue` and a thrown exception with `RequeueOnFailure = true` do. The broker does not add an `x-delivery-count` header, `RabbitMqMessageContext.DeliveryCount` stays `0`, and the message is never dead-lettered. A poison message can spin at hundreds of redeliveries per second.
+- `DelayRetryAsync(delay, deliveryFailed: false)` on AMQP 1.0.
+
+To make these loops bounded, set `MaxRequeueAttempts`. After that many retries of the same message by this consumer, the delivery is rejected **without** requeue (AMQP 1.0: discarded), so the queue's dead-letter exchange applies. The default is `null` (unlimited) so existing applications never start dropping messages after an upgrade; instead a warning is logged every time a message's retry count reaches `RequeueWarningThreshold` (default 10) and again as it doubles.
+
+```csharp
+new RabbitMqConsumerOptions
+{
+    QueueName = "orders.primary",
+    RequeueOnFailure = true,
+    MaxRequeueAttempts = 5   // 1 delivery + 5 retries, then dead-lettered
+}
+```
+
+Limits to be aware of: counts are held in memory per consumer instance. They reset on restart and are not shared between competing consumers, so the true cap across a fleet can be higher. The toolkit does not add a time-based backoff, because holding a delivery unacknowledged would block the prefetch slot; use `DelayRetryAsync` (AMQP 1.0, quorum) when you need a delay. The cap needs a dead-letter exchange on the queue, otherwise the rejected message is simply discarded.
+
+How messages are identified and how the counters behave:
+
+- The key is a SHA-256 digest of the queue name plus the **typed** `MessageId` (string, binary, GUID or unsigned 64-bit integer on AMQP 1.0; string on AMQP 0-9-1), or of the queue name plus the body when there is no `MessageId`. A string `"1"` and the number `1` are different messages, and binary ids are compared by content. Only the fixed-size digest is stored, so large ids or bodies do not grow memory.
+- Messages that genuinely share an id, and messages without an id that have identical bodies, share one counter.
+- A retry is charged once per delivery, even when a failed settlement is followed by the failure fallback. The history is cleared when a terminal settlement succeeds (ack, reject, discard, or a nack without requeue); when the cap is reached the exhausted state is kept until the rejection actually succeeds.
+- At most 10,000 distinct messages are tracked and an entry expires after one hour without a retry. Under capacity pressure expired entries are evicted first, then the least recently seen ones, and a warning is logged when live histories are evicted while `MaxRequeueAttempts` is set. An evicted message starts again from zero, so the cap is best effort under that load.
+
 ## Consumer behavior
 
 `RabbitMqConsumerOptions` gives you the common RabbitMQ consumption controls without forcing you down a single acknowledgment model.
@@ -309,6 +395,8 @@ Once a queue is configured with dead-lettering, returning `RabbitMqConsumeResult
 | `Exclusive` | Request an exclusive consumer |
 | `NoLocal` | Ask the broker not to deliver publications from the same connection |
 | `RequeueOnFailure` | On unhandled exceptions, choose whether the toolkit nacks with requeue or without requeue |
+| `MaxRequeueAttempts` | Optional cap on how often this consumer retries one message (requeue, requeue-on-failure, `DelayRetryAsync`). `null` (default) = unlimited. See [Bounding retries](#bounding-retries-and-poison-messages) |
+| `RequeueWarningThreshold` | Log a warning after this many retries of one message (then each time the count doubles). Default `10`, `0` disables. Needs an `ILogger` (automatic with DI) |
 | `Arguments` | Pass broker-specific consumer arguments |
 | `Topology` | Declare the required exchange/queue/bindings before consuming |
 | `Protocol` | `Amqp091` (default) or `Amqp10`. `DelayRetryAsync` requires `Amqp10` on a quorum queue |
@@ -390,6 +478,23 @@ await client.PublishAsync
     }
 );
 ```
+
+### Property support by protocol
+
+`Type` and `AppId` are carried across protocols using RabbitMQ's documented AMQP 0-9-1 ⇄ AMQP 1.0 conversions, so a value set on publish is what the consumer sees regardless of which protocol each side uses (including delayed publishes, which go over AMQP 1.0).
+
+| `RabbitMqMessageProperties` | AMQP 0-9-1 publish | AMQP 1.0 (delayed) publish | AMQP 0-9-1 consume | AMQP 1.0 consume |
+|---|---|---|---|---|
+| `MessageId`, `CorrelationId`, `ReplyTo`, `ContentType`, `ContentEncoding` | native property | native property | `Context.*` | `Context.*` |
+| `Headers` | headers | application properties (`null` values skipped) | `Context.Headers` | `Context.Headers` (application properties) |
+| `TimestampUtc` | `timestamp` (seconds) | `creation-time` | `Context.TimestampUtc` | `Context.TimestampUtc` |
+| `Expiration` | `expiration` | absolute expiry time (must be whole milliseconds) | `Context.Expiration` | not exposed on `Context` |
+| `Persistent`, `Priority` | `delivery_mode`, `priority` | `durable`, header priority | not exposed on `Context` | not exposed on `Context` |
+| `UserId` | `user_id` | `user-id` | not exposed on `Context` | not exposed on `Context` |
+| `Type` | `type` | `subject` **and** message annotation `x-basic-type` | `Context.Type` (also reads the `x-basic-type` header) | `Context.Type` (annotation, falling back to `subject`) |
+| `AppId` | `app_id` | `group-id` | `Context.AppId` | `Context.AppId` (`group-id`) |
+
+Notes: AMQP 1.0 `subject` is not converted to 0-9-1 `type` by the broker, which is why the annotation is written as well; `subject` is kept for existing AMQP 1.0 readers. Before 3.0.0 `Type` was lost on AMQP 1.0 paths and `AppId` made a delayed publish throw `NotSupportedException`; both now round-trip.
 
 On the consume side, each `RabbitMqReceivedMessage<T>` includes:
 
@@ -595,7 +700,7 @@ That registration still resolves `RabbitMqClient`, `RabbitMqPublisher`, and `Rab
 
 ## Named DI registrations
 
-You can also register multiple RabbitMQ clients side-by-side by name with .NET 8 keyed services.
+You can also register multiple RabbitMQ clients side-by-side by name with .NET keyed services.
 
 ```csharp
 using Microsoft.Extensions.DependencyInjection;

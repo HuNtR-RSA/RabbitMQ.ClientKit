@@ -59,6 +59,10 @@ public interface IRabbitMqDeliveryHandle
     /// Requires an AMQP 1.0 consumer on a quorum queue (RabbitMQ 4.3+). Classic queues cannot
     /// apply a modified annotation. The body is not republished.
     /// When <paramref name="deliveryFailed"/> is <see langword="true"/>, the quorum delivery count is incremented.
+    /// When it is <see langword="false"/> the delivery count is NOT incremented, so the queue's
+    /// <c>x-delivery-limit</c> never dead-letters the message; bound such loops with
+    /// <see cref="RabbitMqConsumerOptions.MaxRequeueAttempts"/>, after which the delivery is discarded
+    /// (dead-lettered when the queue has a dead-letter exchange).
     /// </summary>
     /// <param name="delay">How long the broker should wait before redelivering.</param>
     /// <param name="deliveryFailed">

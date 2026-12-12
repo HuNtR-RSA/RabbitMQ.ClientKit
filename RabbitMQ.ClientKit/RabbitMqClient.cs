@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using RabbitMQ.ClientKit.Channel;
 using RabbitMQ.ClientKit.Configuration;
 using RabbitMQ.ClientKit.Connection;
@@ -21,26 +22,18 @@ public sealed class RabbitMqClient : IAsyncDisposable
 
     /// <summary>
     /// Initializes a new client using the built-in connection manager, serializer, and transient channel providers.
+    /// Kept so code compiled against earlier versions keeps binding.
     /// </summary>
     /// <param name="options">The connection options used to reach the broker.</param>
-    /// <param name="serializer">The optional payload serializer. JSON is used by default.</param>
-    public RabbitMqClient(RabbitMqConnectionOptions options, IRabbitMqSerializer? serializer = null)
+    /// <param name="serializer">The payload serializer. JSON is used when <see langword="null"/>.</param>
+    public RabbitMqClient(RabbitMqConnectionOptions options, IRabbitMqSerializer? serializer)
+        : this(options, serializer, null)
     {
-        ArgumentNullException.ThrowIfNull(options);
-
-        _connectionManager = new RabbitMqConnectionManager(options);
-        _amqp10ConnectionManager = new RabbitMqAmqp10ConnectionManager(options);
-        var serializer1 = serializer ?? new JsonRabbitMqSerializer();
-        _producerChannelProvider = new TransientProducerChannelProvider(_connectionManager);
-        _consumerChannelProvider = new TransientConsumerChannelProvider(_connectionManager);
-
-        Publisher = new RabbitMqPublisher(_producerChannelProvider, serializer1);
-        Consumer = new RabbitMqConsumer(_consumerChannelProvider, serializer1, _amqp10ConnectionManager);
-        _ownsDependencies = true;
     }
 
     /// <summary>
     /// Initializes a new client using externally supplied dependencies.
+    /// Kept so code compiled against earlier versions keeps binding.
     /// </summary>
     /// <param name="connectionManager">The connection manager used to create channels.</param>
     /// <param name="serializer">The payload serializer.</param>
@@ -54,8 +47,52 @@ public sealed class RabbitMqClient : IAsyncDisposable
         IRabbitMqSerializer serializer,
         IRabbitMqProducerChannelProvider producerChannelProvider,
         IRabbitMqConsumerChannelProvider consumerChannelProvider,
+        bool ownsDependencies,
+        IRabbitMqAmqp10ConnectionManager? amqp10ConnectionManager
+    ) : this(connectionManager, serializer, producerChannelProvider, consumerChannelProvider, ownsDependencies, amqp10ConnectionManager, null)
+    {
+    }
+
+    /// <summary>
+    /// Initializes a new client using the built-in connection manager, serializer, and transient channel providers.
+    /// </summary>
+    /// <param name="options">The connection options used to reach the broker.</param>
+    /// <param name="serializer">The optional payload serializer. JSON is used by default.</param>
+    /// <param name="logger">The optional logger used by consumers to warn about messages that keep being retried.</param>
+    public RabbitMqClient(RabbitMqConnectionOptions options, IRabbitMqSerializer? serializer = null, ILogger? logger = null)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+
+        _connectionManager = new RabbitMqConnectionManager(options);
+        _amqp10ConnectionManager = new RabbitMqAmqp10ConnectionManager(options);
+        var serializer1 = serializer ?? new JsonRabbitMqSerializer();
+        _producerChannelProvider = new TransientProducerChannelProvider(_connectionManager);
+        _consumerChannelProvider = new TransientConsumerChannelProvider(_connectionManager);
+
+        Publisher = new RabbitMqPublisher(_producerChannelProvider, serializer1, _amqp10ConnectionManager);
+        Consumer = new RabbitMqConsumer(_consumerChannelProvider, serializer1, _amqp10ConnectionManager, logger);
+        _ownsDependencies = true;
+    }
+
+    /// <summary>
+    /// Initializes a new client using externally supplied dependencies.
+    /// </summary>
+    /// <param name="connectionManager">The connection manager used to create channels.</param>
+    /// <param name="serializer">The payload serializer.</param>
+    /// <param name="producerChannelProvider">The producer channel provider.</param>
+    /// <param name="consumerChannelProvider">The consumer channel provider.</param>
+    /// <param name="ownsDependencies">Whether disposing the client should also dispose the supplied dependencies.</param>
+    /// <param name="amqp10ConnectionManager">The optional AMQP 1.0 connection manager used by delayed-retry consumers.</param>
+    /// <param name="logger">The optional logger used by consumers to warn about messages that keep being retried.</param>
+    public RabbitMqClient
+    (
+        IRabbitMqConnectionManager connectionManager,
+        IRabbitMqSerializer serializer,
+        IRabbitMqProducerChannelProvider producerChannelProvider,
+        IRabbitMqConsumerChannelProvider consumerChannelProvider,
         bool ownsDependencies = false,
-        IRabbitMqAmqp10ConnectionManager? amqp10ConnectionManager = null
+        IRabbitMqAmqp10ConnectionManager? amqp10ConnectionManager = null,
+        ILogger? logger = null
     )
     {
         _connectionManager = connectionManager ?? throw new ArgumentNullException(nameof(connectionManager));
@@ -64,8 +101,8 @@ public sealed class RabbitMqClient : IAsyncDisposable
         _consumerChannelProvider = consumerChannelProvider ?? throw new ArgumentNullException(nameof(consumerChannelProvider));
         _amqp10ConnectionManager = amqp10ConnectionManager;
 
-        Publisher = new RabbitMqPublisher(_producerChannelProvider, serializer1);
-        Consumer = new RabbitMqConsumer(_consumerChannelProvider, serializer1, _amqp10ConnectionManager);
+        Publisher = new RabbitMqPublisher(_producerChannelProvider, serializer1, _amqp10ConnectionManager);
+        Consumer = new RabbitMqConsumer(_consumerChannelProvider, serializer1, _amqp10ConnectionManager, logger);
         _ownsDependencies = ownsDependencies;
     }
 

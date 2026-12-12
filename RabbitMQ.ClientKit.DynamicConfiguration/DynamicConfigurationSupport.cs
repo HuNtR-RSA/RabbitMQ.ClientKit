@@ -1,15 +1,17 @@
 using System.Text.Json;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
 using RabbitMQ.ClientKit.Configuration;
+using RabbitMQ.ClientKit.Consuming;
 
 namespace RabbitMQ.ClientKit.DynamicConfiguration;
 
-internal sealed class DefaultRabbitMqDynamicClientActivator : IRabbitMqDynamicClientActivator
+internal sealed class DefaultRabbitMqDynamicClientActivator(ILoggerFactory? loggerFactory = null) : IRabbitMqDynamicClientActivator
 {
     public RabbitMqClient CreateClient(string? connectionName, RabbitMqConnectionOptions connectionOptions)
     {
         ArgumentNullException.ThrowIfNull(connectionOptions);
-        return new RabbitMqClient(connectionOptions);
+        return new RabbitMqClient(connectionOptions, null, loggerFactory?.CreateLogger<RabbitMqConsumer>());
     }
 }
 
@@ -425,6 +427,12 @@ internal sealed class RabbitMqPublishOptionsModel
 
     public bool Mandatory { get; set; }
 
+    public bool ThrowOnUnroutable { get; set; }
+
+    public TimeSpan? Delay { get; set; }
+
+    public DateTimeOffset? DeliverAt { get; set; }
+
     public RabbitMqMessagePropertiesModel? Properties { get; set; }
 
     public RabbitMqTopologyOptionsModel? Topology { get; set; }
@@ -440,6 +448,8 @@ internal sealed class RabbitMqPublishOptionsModel
             RoutingKey = RoutingKey,
             QueueName = QueueName,
             Mandatory = Mandatory,
+            ThrowOnUnroutable = ThrowOnUnroutable,
+            Delay = Delay,
             Properties = Properties?.ToOptions(),
             Topology = Topology?.ToOptions(),
             PublisherConfirms = PublisherConfirms,
@@ -467,6 +477,10 @@ internal sealed class RabbitMqConsumerOptionsModel
 
     public bool RequeueOnFailure { get; set; } = true;
 
+    public int? MaxRequeueAttempts { get; set; }
+
+    public int RequeueWarningThreshold { get; set; } = 10;
+
     public Dictionary<string, object?>? Arguments { get; set; }
 
     public RabbitMqTopologyOptionsModel? Topology { get; set; }
@@ -483,6 +497,8 @@ internal sealed class RabbitMqConsumerOptionsModel
             Exclusive = Exclusive,
             NoLocal = NoLocal,
             RequeueOnFailure = RequeueOnFailure,
+            MaxRequeueAttempts = MaxRequeueAttempts,
+            RequeueWarningThreshold = RequeueWarningThreshold,
             Arguments = Arguments,
             Topology = Topology?.ToOptions()
         };
@@ -498,6 +514,8 @@ internal sealed class RabbitMqConsumerOptionsModel
             options.Exclusive ||
             options.NoLocal ||
             !options.RequeueOnFailure ||
+            options.MaxRequeueAttempts is not null ||
+            options.RequeueWarningThreshold != 10 ||
             options.Arguments is not null ||
             options.Topology is not null;
 }

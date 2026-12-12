@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 using RabbitMQ.ClientKit.Channel;
 using RabbitMQ.ClientKit.Configuration;
 using RabbitMQ.ClientKit.Consuming;
@@ -93,7 +94,8 @@ public static class ServiceCollectionExtensions
                 new RabbitMqPublisher
                 (
                     sp.GetRequiredKeyedService<IRabbitMqProducerChannelProvider>(key),
-                    sp.GetRequiredKeyedService<IRabbitMqSerializer>(key)
+                    sp.GetRequiredKeyedService<IRabbitMqSerializer>(key),
+                    sp.GetRequiredKeyedService<Connection.IRabbitMqAmqp10ConnectionManager>(key)
                 )
         );
         services.AddKeyedSingleton<RabbitMqConsumer>
@@ -104,7 +106,8 @@ public static class ServiceCollectionExtensions
                 (
                     sp.GetRequiredKeyedService<IRabbitMqConsumerChannelProvider>(key),
                     sp.GetRequiredKeyedService<IRabbitMqSerializer>(key),
-                    sp.GetRequiredKeyedService<Connection.IRabbitMqAmqp10ConnectionManager>(key)
+                    sp.GetRequiredKeyedService<Connection.IRabbitMqAmqp10ConnectionManager>(key),
+                    sp.GetService<ILoggerFactory>()?.CreateLogger<RabbitMqConsumer>()
                 )
         );
         services.AddKeyedSingleton<RabbitMqClient>
@@ -117,7 +120,8 @@ public static class ServiceCollectionExtensions
                     sp.GetRequiredKeyedService<IRabbitMqSerializer>(key),
                     sp.GetRequiredKeyedService<IRabbitMqProducerChannelProvider>(key),
                     sp.GetRequiredKeyedService<IRabbitMqConsumerChannelProvider>(key),
-                    amqp10ConnectionManager: sp.GetRequiredKeyedService<Connection.IRabbitMqAmqp10ConnectionManager>(key)
+                    amqp10ConnectionManager: sp.GetRequiredKeyedService<Connection.IRabbitMqAmqp10ConnectionManager>(key),
+                    logger: sp.GetService<ILoggerFactory>()?.CreateLogger<RabbitMqConsumer>()
                 )
         );
 

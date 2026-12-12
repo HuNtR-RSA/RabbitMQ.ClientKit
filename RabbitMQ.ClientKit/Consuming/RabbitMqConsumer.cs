@@ -1,4 +1,5 @@
 using System.Text;
+using Microsoft.Extensions.Logging;
 using RabbitMQ.AMQP.Client;
 using RabbitMQ.AMQP.Client.Impl;
 using RabbitMQ.Client;
@@ -19,12 +20,34 @@ public sealed class RabbitMqConsumer
 (
     IRabbitMqConsumerChannelProvider consumerChannelProvider,
     IRabbitMqSerializer serializer,
-    IRabbitMqAmqp10ConnectionManager? amqp10ConnectionManager = null
+    IRabbitMqAmqp10ConnectionManager? amqp10ConnectionManager = null,
+    ILogger? logger = null
 )
 {
     private readonly IRabbitMqConsumerChannelProvider _consumerChannelProvider = consumerChannelProvider ?? throw new ArgumentNullException(nameof(consumerChannelProvider));
     private readonly IRabbitMqSerializer _serializer = serializer ?? throw new ArgumentNullException(nameof(serializer));
     private readonly IRabbitMqAmqp10ConnectionManager? _amqp10ConnectionManager = amqp10ConnectionManager;
+    private readonly ILogger? _logger = logger;
+    private readonly RabbitMqRetryTracker _retryTracker = new();
+
+    /// <summary>
+    /// Initializes a consumer without a logger. Kept so code compiled against earlier versions keeps binding.
+    /// </summary>
+    /// <param name="consumerChannelProvider">The consumer channel provider.</param>
+    /// <param name="serializer">The payload serializer.</param>
+    /// <param name="amqp10ConnectionManager">The optional AMQP 1.0 connection manager.</param>
+    public RabbitMqConsumer
+    (
+        IRabbitMqConsumerChannelProvider consumerChannelProvider,
+        IRabbitMqSerializer serializer,
+        IRabbitMqAmqp10ConnectionManager? amqp10ConnectionManager
+    ) : this(consumerChannelProvider, serializer, amqp10ConnectionManager, null)
+    {
+    }
+
+    internal ILogger? Logger => _logger;
+
+    internal RabbitMqRetryTracker RetryTracker => _retryTracker;
 
     /// <summary>
     /// Subscribes to a queue and dispatches deliveries to the provided handler.
@@ -81,14 +104,14 @@ public sealed class RabbitMqConsumer
 
             var consumerTag = await channel.BasicConsumeAsync
             (
-                    options.QueueName,
-                    options.AutoAck,
-                    options.ConsumerTag,
-                    options.NoLocal,
-                    options.Exclusive,
-                    options.Arguments,
-                    consumer,
-                    cancellationToken
+                options.QueueName,
+                options.AutoAck,
+                options.ConsumerTag,
+                options.NoLocal,
+                options.Exclusive,
+                options.Arguments,
+                consumer,
+                cancellationToken
             );
 
             return new RabbitMqConsumerSubscription(lease, channel, consumerTag, subscriptionCts);
@@ -134,8 +157,10 @@ public sealed class RabbitMqConsumer
                 builder = builder.InitialCredits(options.PrefetchCount);
             }
 
-            builder = builder.SettleStrategy(
-                options.AutoAck ? ConsumerSettleStrategy.PreSettled : ConsumerSettleStrategy.ExplicitSettle);
+            builder = builder.SettleStrategy
+            (
+                options.AutoAck ? ConsumerSettleStrategy.PreSettled : ConsumerSettleStrategy.ExplicitSettle
+            );
 
             var consumer = await builder.BuildAndStartAsync(cancellationToken);
             return new RabbitMqConsumerSubscription(new Amqp10ConsumerSession(consumer, subscriptionCts));
@@ -170,9 +195,10 @@ public sealed class RabbitMqConsumer
     )
     {
         var body = args.Body.ToArray();
+        var guard = CreateRetryGuard(options, args.BasicProperties.MessageId, body);
         var delivery = options.AutoAck
             ? null
-            : new RabbitMqDeliveryHandle(channel, args.DeliveryTag, _serializer);
+            : new RabbitMqDeliveryHandle(channel, args.DeliveryTag, _serializer, guard);
         try
         {
             var payload = _serializer.Deserialize<T>(body);
@@ -188,14 +214,21 @@ public sealed class RabbitMqConsumer
 
             if (!options.AutoAck && result.Disposition != RabbitMqConsumeDisposition.Handled && !(delivery?.IsSettled ?? false))
             {
-                await ApplyConsumeResultAsync(channel, args.DeliveryTag, result, cancellationToken);
+                await ApplyConsumeResultAsync(channel, args.DeliveryTag, result, guard, cancellationToken);
             }
         }
         catch
         {
             if (!options.AutoAck && !(delivery?.IsSettled ?? false) && channel.IsOpen)
             {
-                await channel.BasicNackAsync(args.DeliveryTag, false, options.RequeueOnFailure, CancellationToken.None);
+                // The guard remembers its decision, so a settlement that already charged this delivery
+                // (and then failed) is not charged again here.
+                var requeue = options.RequeueOnFailure && (guard?.TryBeginRetry() ?? true);
+                await channel.BasicNackAsync(args.DeliveryTag, false, requeue, CancellationToken.None);
+                if (!requeue)
+                {
+                    guard?.Complete();
+                }
             }
 
             throw;
@@ -212,9 +245,10 @@ public sealed class RabbitMqConsumer
     )
     {
         var body = ReadBody(message);
+        var guard = CreateRetryGuard(options, TryGet(message.MessageId), body);
         var delivery = options.AutoAck
             ? null
-            : new RabbitMqAmqp10DeliveryHandle(context);
+            : new RabbitMqAmqp10DeliveryHandle(context, ResolveDelayedRetrySupport(options), guard);
         try
         {
             var payload = _serializer.Deserialize<T>(body);
@@ -235,27 +269,37 @@ public sealed class RabbitMqConsumer
         }
         catch
         {
-            if (!options.AutoAck && !(delivery?.IsSettled ?? false))
+            if (delivery is null || delivery.IsSettled)
             {
-                if (options.RequeueOnFailure)
-                {
-                    context.Requeue();
-                }
-                else
-                {
-                    context.Discard();
-                }
+                throw;
             }
+
+            await delivery.NackAsync(options.RequeueOnFailure, CancellationToken.None);
 
             throw;
         }
     }
+
+    private RabbitMqRetryGuard? CreateRetryGuard(RabbitMqConsumerOptions options, object? messageId, ReadOnlyMemory<byte> body)
+        => options.TracksRetries(_logger is not null)
+            ? new RabbitMqRetryGuard
+            (
+                _retryTracker,
+                options.QueueName,
+                messageId,
+                body,
+                options.MaxRequeueAttempts,
+                options.RequeueWarningThreshold,
+                _logger
+            )
+            : null;
 
     private static async Task ApplyConsumeResultAsync
     (
         IChannel channel,
         ulong deliveryTag,
         RabbitMqConsumeResult result,
+        RabbitMqRetryGuard? guard,
         CancellationToken cancellationToken
     )
     {
@@ -263,12 +307,20 @@ public sealed class RabbitMqConsumer
         {
             case RabbitMqConsumeDisposition.Ack:
                 await channel.BasicAckAsync(deliveryTag, false, cancellationToken);
+                guard?.Complete();
                 break;
             case RabbitMqConsumeDisposition.Reject:
                 await channel.BasicRejectAsync(deliveryTag, false, cancellationToken);
+                guard?.Complete();
                 break;
             case RabbitMqConsumeDisposition.Requeue:
-                await channel.BasicNackAsync(deliveryTag, false, true, cancellationToken);
+                var requeue = guard?.TryBeginRetry() ?? true;
+                await channel.BasicNackAsync(deliveryTag, false, requeue, cancellationToken);
+                if (!requeue)
+                {
+                    guard?.Complete();
+                }
+
                 break;
             case RabbitMqConsumeDisposition.Handled:
                 break;
@@ -292,6 +344,20 @@ public sealed class RabbitMqConsumer
             _ => throw new ArgumentOutOfRangeException(nameof(result), result.Disposition, "Unknown consume disposition.")
         };
 
+    private static bool? ResolveDelayedRetrySupport(RabbitMqConsumerOptions options)
+    {
+        var queue = options.Topology?.Queue?.Name == options.QueueName
+            ? options.Topology.Queue
+            : options.Topology?.Queues.FirstOrDefault(candidate => candidate.Name == options.QueueName);
+
+        if (queue?.Arguments?.TryGetValue("x-queue-type", out var queueType) is not true)
+        {
+            return null;
+        }
+
+        return string.Equals(queueType?.ToString(), "quorum", StringComparison.Ordinal);
+    }
+
     private static RabbitMqMessageContext CreateMessageContext(BasicDeliverEventArgs args)
     {
         var headers = args.BasicProperties.Headers is null
@@ -310,7 +376,7 @@ public sealed class RabbitMqConsumer
             ConsumerTag = args.ConsumerTag,
             ContentType = args.BasicProperties.ContentType,
             ContentEncoding = args.BasicProperties.ContentEncoding,
-            Type = args.BasicProperties.Type,
+            Type = RabbitMqPropertyMapping.ResolveAmqp091Type(args.BasicProperties.Type, headers),
             Expiration = args.BasicProperties.Expiration,
             CorrelationId = args.BasicProperties.CorrelationId,
             DeliveryTag = args.DeliveryTag,
@@ -332,6 +398,8 @@ public sealed class RabbitMqConsumer
 
         return new RabbitMqMessageContext
         {
+            AppId = RabbitMqPropertyMapping.ResolveAmqp10AppId(message),
+            Type = RabbitMqPropertyMapping.ResolveAmqp10Type(message),
             ContentType = TryGet(message.ContentType),
             ContentEncoding = TryGet(message.ContentEncoding),
             CorrelationId = TryGet(message.CorrelationId)?.ToString(),

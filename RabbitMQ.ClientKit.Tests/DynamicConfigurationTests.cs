@@ -86,6 +86,7 @@ public sealed class DynamicConfigurationTests
                 ["RabbitMq:Producers:0:Publish:QueueName"] = "orders.created",
                 ["RabbitMq:Producers:0:Publish:PublisherConfirms"] = "true",
                 ["RabbitMq:Producers:0:Publish:ConfirmTimeout"] = "00:00:15",
+                ["RabbitMq:Producers:0:Publish:Delay"] = "00:00:05",
                 ["RabbitMq:Producers:0:Publish:Topology:Queues:0:Name"] = "orders.failed",
                 ["RabbitMq:Producers:0:Publish:Topology:Queues:1:Name"] = "orders.invalid",
                 ["RabbitMq:Consumers:0:Name"] = "billing-worker",
@@ -111,6 +112,7 @@ public sealed class DynamicConfigurationTests
         Assert.Equal("orders.created", producerRegistration.Options.QueueName);
         Assert.True(producerRegistration.Options.PublisherConfirms);
         Assert.Equal(TimeSpan.FromSeconds(15), producerRegistration.Options.ConfirmTimeout);
+        Assert.Equal(TimeSpan.FromSeconds(5), producerRegistration.Options.Delay);
         Assert.Equal(2, producerRegistration.Options.Topology?.Queues.Count);
         Assert.Equal("billing", consumerRegistration.ConnectionName);
         Assert.Equal("default-rabbit", (await resolver.GetSnapshotAsync()).DefaultConnection?.HostName);
