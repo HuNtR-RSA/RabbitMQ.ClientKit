@@ -45,6 +45,7 @@ internal sealed class RabbitMqRetryGuard
     private readonly object _sync = new();
     private string? _key;
     private bool? _retryAllowed;
+    private int _completed;
 
     internal RabbitMqRetryGuard
     (
@@ -83,8 +84,17 @@ internal sealed class RabbitMqRetryGuard
     /// Clears the retry count once the delivery reached a terminal settlement (ack, reject, discard or a
     /// nack without requeue).
     /// </summary>
+    /// <remarks>
+    /// Idempotent: only the first call clears the history, so a late second call cannot delete the history that a
+    /// newer delivery of the same message recorded in the meantime.
+    /// </remarks>
     internal void Complete()
     {
+        if (Interlocked.Exchange(ref _completed, 1) != 0)
+        {
+            return;
+        }
+
         if (!_tracker.IsEmpty)
         {
             _tracker.Forget(GetKey());

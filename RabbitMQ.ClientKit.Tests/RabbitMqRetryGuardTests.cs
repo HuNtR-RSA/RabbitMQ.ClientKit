@@ -502,6 +502,69 @@ public sealed class RabbitMqRetryGuardTests
     }
 
     [Fact]
+    public void Tracker_EntryRefreshedAfterEvictionSelection_SurvivesConditionalRemoval()
+    {
+        var time = new ManualTimeProvider();
+        var tracker = new RabbitMqRetryTracker(time, maxTrackedMessages: 10);
+
+        for (var i = 0; i < 10; i++)
+        {
+            tracker.RecordRetry($"k-{i}");
+            time.Advance(TimeSpan.FromSeconds(1));
+        }
+
+        // k-0 is the oldest, so it is selected for eviction; refresh it inside the selection/removal window.
+        tracker.AfterEvictionSelection = () =>
+        {
+            tracker.AfterEvictionSelection = null;
+            Assert.Equal(2, tracker.RecordRetry("k-0"));
+        };
+
+        tracker.RecordRetry("k-10");
+
+        // The refreshed entry kept its history (2 recorded, so the next is 3) rather than restarting at 1.
+        Assert.Equal(3, tracker.RecordRetry("k-0"));
+    }
+
+    [Fact]
+    public void Guard_CompleteTwice_SecondCompleteDoesNotDeleteNewerHistory()
+    {
+        var tracker = new RabbitMqRetryTracker();
+        var first = CreateGuard(maxRetries: 5, messageId: "m", tracker: tracker);
+        Assert.True(first.TryBeginRetry());
+        first.Complete();
+
+        var second = CreateGuard(maxRetries: 5, messageId: "m", tracker: tracker);
+        Assert.True(second.TryBeginRetry());
+        Assert.Equal(1, tracker.Count);
+
+        first.Complete();
+
+        Assert.Equal(1, tracker.Count);
+        Assert.Equal(2, tracker.RecordRetry(RabbitMqRetryGuard.ComputeKey("queue", "m", [])));
+    }
+
+    [Fact]
+    public async Task Guard_SimultaneousTryBeginRetry_ChargesOnceAndReturnsSameDecision()
+    {
+        var tracker = new RabbitMqRetryTracker();
+        var guard = CreateGuard(maxRetries: 0, messageId: "m", tracker: tracker);
+        using var start = new ManualResetEventSlim();
+
+        var tasks = Enumerable.Range(0, 16).Select(_ => Task.Run(() =>
+        {
+            start.Wait();
+            return guard.TryBeginRetry();
+        })).ToArray();
+        start.Set();
+        var decisions = await Task.WhenAll(tasks);
+
+        Assert.All(decisions, Assert.False);
+        // Charged once: the next independent record is the second.
+        Assert.Equal(2, tracker.RecordRetry(RabbitMqRetryGuard.ComputeKey("queue", "m", [])));
+    }
+
+    [Fact]
     public async Task Tracker_ConcurrentRecordsAndEvictions_StayBoundedAndCountExactly()
     {
         var tracker = new RabbitMqRetryTracker(maxTrackedMessages: 200);

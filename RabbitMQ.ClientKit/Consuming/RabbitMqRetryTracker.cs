@@ -43,6 +43,12 @@ internal sealed class RabbitMqRetryTracker
         _maxTrackedMessages = maxTrackedMessages;
     }
 
+    /// <summary>
+    /// Test seam: invoked after eviction candidates were selected and before they are removed, so a test can
+    /// deterministically update an entry in that window. Not used in production.
+    /// </summary>
+    internal Action? AfterEvictionSelection { get; set; }
+
     internal bool IsEmpty => _entries.IsEmpty;
 
     internal int Count => _entries.Count;
@@ -114,6 +120,8 @@ internal sealed class RabbitMqRetryTracker
                 .OrderBy(static pair => pair.Value.LastSeen)
                 .Take(excess)
                 .ToArray();
+
+            AfterEvictionSelection?.Invoke();
 
             foreach (var pair in oldest)
             {
