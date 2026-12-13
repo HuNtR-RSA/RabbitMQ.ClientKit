@@ -79,6 +79,19 @@ public sealed class RabbitMqConfigurationBinderTests
         Assert.Single(model.Keyed);
     }
 
+    [Fact]
+    public void Get_DictionaryKeyTypeWithoutStringConversion_ThrowsNamingPath()
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["Root:Map:a"] = "x" })
+            .Build();
+
+        var exception = Assert.Throws<InvalidOperationException>(
+            () => RabbitMqConfigurationBinder.Get<UnbindableKeyModel>(configuration.GetSection("Root")));
+
+        Assert.Contains("Root:Map:a", exception.Message);
+    }
+
     [Theory]
     [InlineData("Root:Single")]
     [InlineData("Root:Items:0")]
@@ -201,4 +214,11 @@ public sealed class RabbitMqConfigurationBinderTests
     }
 
     private sealed class IntList : List<int>;
+
+    private sealed class UnbindableKey;
+
+    private sealed class UnbindableKeyModel
+    {
+        public Dictionary<UnbindableKey, string> Map { get; set; } = [];
+    }
 }
