@@ -8,8 +8,8 @@
     <RootNamespace>RabbitMQ.ClientKit.ChannelPooling</RootNamespace>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <PackageId>RabbitMQ.ClientKit.ChannelPooling</PackageId>
-    <Version>3.0.1</Version>
-    <PackageVersion>3.0.1</PackageVersion>
+    <Version>3.0.2</Version>
+    <PackageVersion>3.0.2</PackageVersion>
     <Authors>Colin Campbell</Authors>
     <PackageProjectUrl>https://github.com/HuNtR-RSA/RabbitMQ.ClientKit</PackageProjectUrl>
     <RepositoryUrl>https://github.com/HuNtR-RSA/RabbitMQ.ClientKit</RepositoryUrl>
@@ -20,7 +20,7 @@
     <Description>Channel pooling and consumer channel reuse extensions for RabbitMQ.ClientKit.</Description>
     <PackageTags>rabbitmq;amqp;messaging;pooling;client;toolkit</PackageTags>
     <PackageReadmeFile>README.md</PackageReadmeFile>
-    <PackageReleaseNotes>3.0.1: version aligned with RabbitMQ.ClientKit 3.0.1; no functional changes. 3.0.0: Ships with RabbitMQ.ClientKit 3.0.0 (net10.0 only). Pooled clients inherit the retry cap, unroutable and property-mapping fixes.</PackageReleaseNotes>
+    <PackageReleaseNotes>3.0.2: version aligned with RabbitMQ.ClientKit 3.0.2; no functional changes. 3.0.1: version aligned with RabbitMQ.ClientKit 3.0.1; no functional changes. 3.0.0: Ships with RabbitMQ.ClientKit 3.0.0 (net10.0 only). Pooled clients inherit the retry cap, unroutable and property-mapping fixes.</PackageReleaseNotes>
   </PropertyGroup>
 
   <ItemGroup>

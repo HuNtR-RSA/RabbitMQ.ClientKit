@@ -8,8 +8,8 @@
     <RootNamespace>RabbitMQ.ClientKit</RootNamespace>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <PackageId>RabbitMQ.ClientKit</PackageId>
-    <Version>3.0.1</Version>
-    <PackageVersion>3.0.1</PackageVersion>
+    <Version>3.0.2</Version>
+    <PackageVersion>3.0.2</PackageVersion>
     <Authors>Colin Campbell</Authors>
     <PackageProjectUrl>https://github.com/HuNtR-RSA/RabbitMQ.ClientKit</PackageProjectUrl>
     <RepositoryUrl>https://github.com/HuNtR-RSA/RabbitMQ.ClientKit</RepositoryUrl>
@@ -20,7 +20,7 @@
     <Description>RabbitMQ client toolkit for typed publishing, consuming, serialization, and pluggable channel management.</Description>
     <PackageTags>rabbitmq;amqp;messaging;client;toolkit</PackageTags>
     <PackageReadmeFile>README.md</PackageReadmeFile>
-    <PackageReleaseNotes>3.0.1: documentation and test coverage for DeliverAt in configuration (fixed-time semantics, ISO-8601 with Z or offset); adds regression tests for static DeliverAt binding and the ReplaceAndAckAsync scheduled-delivery guard. No behavior change in this package. 3.0.0 (breaking: drops net8.0, now net10.0 only; RabbitMQ.Client 7.3.0, RabbitMQ.AMQP.Client 1.5.0; adds Microsoft.Extensions.Logging.Abstractions). Fixes: Type and AppId now round-trip over AMQP 1.0 (delayed publish no longer throws for AppId). New opt-in options: ConsumerOptions.MaxRequeueAttempts / RequeueWarningThreshold to bound 0-9-1 requeue and DelayRetryAsync loops, PublishOptions.ThrowOnUnroutable. README documents the property matrix, quorum defaults and the .AMQP10 second connection. Public constructors of RabbitMqClient and RabbitMqConsumer keep their previous signatures (new overloads add an optional ILogger), so only the target framework change is breaking.</PackageReleaseNotes>
+    <PackageReleaseNotes>3.0.2: fails fast on malformed configuration. AddRabbitMqClientKit(IConfigurationSection) now throws InvalidOperationException naming the configuration path for any malformed scalar inside a collection element (PrefetchCount, Durable, Delay, nested topology, ...) and for a scalar supplied where a section is required (for example Producers:0 or Publish), which Microsoft.Extensions.Configuration.Binder silently dropped. A malformed DeliverAt now also names its path. 3.0.1: documentation and test coverage for DeliverAt in configuration (fixed-time semantics, ISO-8601 with Z or offset); adds regression tests for static DeliverAt binding and the ReplaceAndAckAsync scheduled-delivery guard. No behavior change in this package. 3.0.0 (breaking: drops net8.0, now net10.0 only; RabbitMQ.Client 7.3.0, RabbitMQ.AMQP.Client 1.5.0; adds Microsoft.Extensions.Logging.Abstractions). Fixes: Type and AppId now round-trip over AMQP 1.0 (delayed publish no longer throws for AppId). New opt-in options: ConsumerOptions.MaxRequeueAttempts / RequeueWarningThreshold to bound 0-9-1 requeue and DelayRetryAsync loops, PublishOptions.ThrowOnUnroutable. README documents the property matrix, quorum defaults and the .AMQP10 second connection. Public constructors of RabbitMqClient and RabbitMqConsumer keep their previous signatures (new overloads add an optional ILogger), so only the target framework change is breaking.</PackageReleaseNotes>
   </PropertyGroup>
 
   <ItemGroup>

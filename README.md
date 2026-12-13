@@ -7,7 +7,7 @@
 - starting async consumers with explicit ack, reject, or requeue behavior
 - swapping channel-management strategies without changing producer or consumer code
 
-The current packaged release line (**3.0.1**) targets **.NET 10** (the current LTS) only and uses **independent SemVer**. .NET 8 is no longer targeted; 3.0.0 is a breaking release for that reason. It depends on `RabbitMQ.Client` 7.3.0 and `RabbitMQ.AMQP.Client` 1.5.0.
+The current packaged release line (**3.0.2**) targets **.NET 10** (the current LTS) only and uses **independent SemVer**. .NET 8 is no longer targeted; 3.0.0 is a breaking release for that reason. It depends on `RabbitMQ.Client` 7.3.0 and `RabbitMQ.AMQP.Client` 1.5.0.
 
 ### Two broker connections
 
@@ -126,7 +126,7 @@ When `Delay` or `DeliverAt` is used, the toolkit automatically adds `x-queue-typ
 }
 ```
 
-- Use ISO-8601 with `Z` (`2035-06-07T08:09:10Z`) or an explicit offset (`+02:00`). Avoid offset-free values: they are interpreted in the host's local time zone, so the same configuration can mean different instants on different machines. Malformed values fail binding rather than being ignored.
+- Use ISO-8601 with `Z` (`2035-06-07T08:09:10Z`) or an explicit offset (`+02:00`). Avoid offset-free values: they are interpreted in the host's local time zone, so the same configuration can mean different instants on different machines. Malformed values fail fast rather than being ignored: see [Malformed configuration fails fast](#malformed-configuration-fails-fast).
 - If both `Delay` and `DeliverAt` are set, `Delay` takes precedence.
 - Prefer `Delay` (relative, computed per publish) or per-message `RabbitMqPublishOptions` created at publish time when each message needs its own delivery time or the producer lives for a long time.
 - `ReplaceAndAckAsync` rejects options that set either `Delay` or `DeliverAt` (AMQP 0-9-1 handles cannot schedule delivery) before declaring topology, publishing or settling the delivery.
@@ -134,6 +134,17 @@ When `Delay` or `DeliverAt` is used, the toolkit automatically adds `x-queue-typ
 If you omit `x-queue-type` from the topology of a delayed publish, the destination queue is declared as a quorum queue. An explicit non-quorum `x-queue-type` (for example `classic`) makes the publish throw `InvalidOperationException` before anything is sent.
 
 A plain AMQP 0-9-1 publish that carries an `x-opt-delivery-time` entry in `RabbitMqMessageProperties.Headers` is also delayed by RabbitMQ 4.4+ when it lands on a quorum queue, because the broker converts the header to the annotation on the initial publication. Prefer `Delay` / `DeliverAt`, which validate the queue type and work on every supported path.
+
+#### Malformed configuration fails fast
+
+`Microsoft.Extensions.Configuration.Binder` (.NET 10) swallows exceptions raised while binding the elements of a `List`, array or `Dictionary`, and returns `null` without throwing when a complex type receives a plain scalar. Either way the element used to vanish silently: a producer, consumer or named connection with an unparsable value was simply missing from the registry, and a dynamic `RefreshAsync()` could retire a working cached client because its connection had silently disappeared from the new snapshot.
+
+`AddRabbitMqClientKit(...)` and the dynamic configuration package (first load and `RefreshAsync()`) now throw `InvalidOperationException` whose message contains the configuration path for:
+
+- a malformed value anywhere in a configured element: `"DeliverAt": "not-a-timestamp"`, `"PrefetchCount": "abc"`, `"Durable": "maybe"`, a malformed `Delay`/`TimeSpan`, in producers, consumers, named connections, topology queues and bindings, and argument/header dictionaries (for example `RabbitMq:Producers:0:Publish:DeliverAt`);
+- a non-empty scalar where a section is required, such as `"Producers": ["invalid-producer"]` or `"Publish": "x"`. Empty or absent values stay legal, and scalar-friendly targets (`string`, types with a string `TypeConverter`, `object`, `byte[]`) are unaffected.
+
+A failed `RefreshAsync()` leaves the last good snapshot and already materialised clients in place, so a bad reload never replaces working configuration; the caller decides how to log or retry. Note that unknown keys (for example a misspelled property name) are still ignored.
 
 ## Batch publishing and publisher confirms
 

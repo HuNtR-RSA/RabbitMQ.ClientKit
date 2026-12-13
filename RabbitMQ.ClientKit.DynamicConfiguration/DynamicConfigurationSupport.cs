@@ -283,7 +283,7 @@ internal sealed class ConfigurationSectionRabbitMqDynamicConfigurationSource(ICo
 
     public ValueTask<RabbitMqDynamicConfigurationSnapshot> GetConfigurationAsync(CancellationToken cancellationToken = default)
     {
-        var configuration = _configurationSection.Get<RabbitMqDynamicConfigurationModel>() ?? new RabbitMqDynamicConfigurationModel();
+        var configuration = RabbitMqConfigurationBinder.Get<RabbitMqDynamicConfigurationModel>(_configurationSection) ?? new RabbitMqDynamicConfigurationModel();
         var defaultConnection = configuration.DefaultConnection?.ToOptions();
         var namedConnections = new Dictionary<string, RabbitMqConnectionOptions>(StringComparer.OrdinalIgnoreCase);
         var producers = new Dictionary<string, RabbitMqProducerRegistration>(StringComparer.OrdinalIgnoreCase);
@@ -431,6 +431,7 @@ internal sealed class RabbitMqPublishOptionsModel
 
     public TimeSpan? Delay { get; set; }
 
+    [ConfigurationTimestamp]
     public string? DeliverAt { get; set; }
 
     public RabbitMqMessagePropertiesModel? Properties { get; set; }
@@ -458,19 +459,7 @@ internal sealed class RabbitMqPublishOptionsModel
         };
 
     private static DateTimeOffset? ParseDeliverAt(string? value)
-    {
-        if (value is null || value.Length == 0)
-        {
-            return null;
-        }
-
-        if (DateTimeOffset.TryParse(value, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var deliverAt))
-        {
-            return deliverAt;
-        }
-
-        throw new InvalidOperationException($"The RabbitMQ DeliverAt value '{value}' is not a valid timestamp.");
-    }
+        => RabbitMqConfigurationBinder.ParseTimestamp(value, path: null, nameof(DeliverAt));
 }
 
 internal sealed class RabbitMqConsumerOptionsModel

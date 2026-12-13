@@ -171,7 +171,7 @@ public static class ServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(configurationSection);
 
-        var configuration = configurationSection.Get<RabbitMqClientKitConfiguration>() ?? new RabbitMqClientKitConfiguration();
+        var configuration = RabbitMqConfigurationBinder.Get<RabbitMqClientKitConfiguration>(configurationSection) ?? new RabbitMqClientKitConfiguration();
         var defaultConnection = configuration.DefaultConnection;
         var namedConnections = configuration.NamedConnections;
         var hasDefaultConnection = defaultConnection is not null;
