@@ -189,11 +189,12 @@ internal static class RabbitMqConfigurationBinder
         {
             var converter = TypeDescriptor.GetConverter(keyType);
 
-            if (converter.CanConvertFrom(typeof(string)))
+            if (!converter.CanConvertFrom(typeof(string)))
             {
-                converter.ConvertFromInvariantString(child.Key);
+                throw new NotSupportedException($"Dictionary key type '{keyType}' cannot be converted from string.");
             }
-        }
+
+            converter.ConvertFromInvariantString(child.Key);
         catch (Exception ex)
         {
             throw new InvalidOperationException(
