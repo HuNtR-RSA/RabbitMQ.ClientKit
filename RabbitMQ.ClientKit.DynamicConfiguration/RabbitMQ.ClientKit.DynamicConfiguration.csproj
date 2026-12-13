@@ -8,8 +8,8 @@
     <RootNamespace>RabbitMQ.ClientKit.DynamicConfiguration</RootNamespace>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <PackageId>RabbitMQ.ClientKit.DynamicConfiguration</PackageId>
-    <Version>3.0.1</Version>
-    <PackageVersion>3.0.1</PackageVersion>
+    <Version>3.0.2</Version>
+    <PackageVersion>3.0.2</PackageVersion>
     <Authors>Colin Campbell</Authors>
     <PackageProjectUrl>https://github.com/HuNtR-RSA/RabbitMQ.ClientKit</PackageProjectUrl>
     <RepositoryUrl>https://github.com/HuNtR-RSA/RabbitMQ.ClientKit</RepositoryUrl>
@@ -20,7 +20,7 @@
     <Description>Optional dynamic and reloadable RabbitMQ configuration support for RabbitMQ.ClientKit.</Description>
     <PackageTags>rabbitmq;amqp;messaging;dynamic;configuration;client;toolkit</PackageTags>
     <PackageReadmeFile>README.md</PackageReadmeFile>
-    <PackageReleaseNotes>3.0.1: fixes dynamic configuration dropping DeliverAt (a producer configured with DeliverAt and no Delay published immediately); DeliverAt is now copied into the publish options. Ships with RabbitMQ.ClientKit 3.0.1 (net10.0 only). 3.0.0: Dynamic configuration binds the new ThrowOnUnroutable, MaxRequeueAttempts and RequeueWarningThreshold options.</PackageReleaseNotes>
+    <PackageReleaseNotes>3.0.2: the first load and RefreshAsync now throw InvalidOperationException naming the configuration path for any malformed value or scalar-for-section in a collection element, instead of silently dropping it (which could retire a cached client on refresh); a failed RefreshAsync keeps the last good snapshot and cached clients. Ships with RabbitMQ.ClientKit 3.0.2. 3.0.1: fixes dynamic configuration dropping DeliverAt (a producer configured with DeliverAt and no Delay published immediately); DeliverAt is now copied into the publish options. Ships with RabbitMQ.ClientKit 3.0.1 (net10.0 only). 3.0.0: Dynamic configuration binds the new ThrowOnUnroutable, MaxRequeueAttempts and RequeueWarningThreshold options.</PackageReleaseNotes>
   </PropertyGroup>
 
   <ItemGroup>
@@ -28,6 +28,11 @@
     <PackageReference Include="Microsoft.Extensions.Configuration.Binder" Version="10.0.16" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.16" />
     <ProjectReference Include="..\RabbitMQ.ClientKit\RabbitMQ.ClientKit.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Shared source (internal in each assembly) so this package does not depend on the core's internals. -->
+    <Compile Include="..\RabbitMQ.ClientKit\Configuration\RabbitMqConfigurationBinder.cs" Link="Configuration\RabbitMqConfigurationBinder.cs" />
   </ItemGroup>
 
   <ItemGroup>

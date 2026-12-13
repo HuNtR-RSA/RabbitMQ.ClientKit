@@ -181,6 +181,7 @@ internal sealed class RabbitMqPublishOptionsConfiguration
 
     public TimeSpan? Delay { get; set; }
 
+    [ConfigurationTimestamp]
     public string? DeliverAt { get; set; }
 
     public RabbitMqMessagePropertiesConfiguration? Properties { get; set; }
@@ -208,19 +209,7 @@ internal sealed class RabbitMqPublishOptionsConfiguration
         };
 
     private static DateTimeOffset? ParseDeliverAt(string? value)
-    {
-        if (value is null || value.Length == 0)
-        {
-            return null;
-        }
-
-        if (DateTimeOffset.TryParse(value, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var deliverAt))
-        {
-            return deliverAt;
-        }
-
-        throw new InvalidOperationException($"The RabbitMQ DeliverAt value '{value}' is not a valid timestamp.");
-    }
+        => RabbitMqConfigurationBinder.ParseTimestamp(value, path: null, nameof(DeliverAt));
 }
 
 internal sealed class RabbitMqConsumerOptionsConfiguration
