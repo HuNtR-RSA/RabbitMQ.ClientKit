@@ -181,7 +181,7 @@ internal sealed class RabbitMqPublishOptionsConfiguration
 
     public TimeSpan? Delay { get; set; }
 
-    public DateTimeOffset? DeliverAt { get; set; }
+    public string? DeliverAt { get; set; }
 
     public RabbitMqMessagePropertiesConfiguration? Properties { get; set; }
 
@@ -200,12 +200,27 @@ internal sealed class RabbitMqPublishOptionsConfiguration
             Mandatory = Mandatory,
             ThrowOnUnroutable = ThrowOnUnroutable,
             Delay = Delay,
-            DeliverAt = DeliverAt,
+            DeliverAt = ParseDeliverAt(DeliverAt),
             Properties = Properties?.ToOptions(),
             Topology = Topology?.ToOptions(),
             PublisherConfirms = PublisherConfirms,
             ConfirmTimeout = ConfirmTimeout
         };
+
+    private static DateTimeOffset? ParseDeliverAt(string? value)
+    {
+        if (value is null || value.Length == 0)
+        {
+            return null;
+        }
+
+        if (DateTimeOffset.TryParse(value, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var deliverAt))
+        {
+            return deliverAt;
+        }
+
+        throw new InvalidOperationException($"The RabbitMQ DeliverAt value '{value}' is not a valid timestamp.");
+    }
 }
 
 internal sealed class RabbitMqConsumerOptionsConfiguration

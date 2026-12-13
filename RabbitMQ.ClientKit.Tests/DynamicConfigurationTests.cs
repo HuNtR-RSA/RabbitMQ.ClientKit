@@ -150,6 +150,30 @@ public sealed class DynamicConfigurationTests
     }
 
     [Fact]
+    public async Task AddDynamicRabbitMqClientKit_MalformedDeliverAt_FailsBindingInsteadOfBeingIgnored()
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["RabbitMq:DefaultConnection:HostName"] = "default-rabbit",
+                ["RabbitMq:Producers:0:Name"] = "scheduled",
+                ["RabbitMq:Producers:0:Publish:QueueName"] = "orders.scheduled",
+                ["RabbitMq:Producers:0:Publish:DeliverAt"] = "not-a-timestamp"
+            })
+            .Build();
+
+        var services = new ServiceCollection();
+        services.AddDynamicRabbitMqClientKit(configuration.GetSection("RabbitMq"));
+        await using var provider = services.BuildServiceProvider();
+
+        var resolver = provider.GetRequiredService<IRabbitMqDynamicEndpointResolver>();
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await resolver.GetProducer("scheduled").GetRegistrationAsync());
+
+        Assert.Contains("not-a-timestamp", exception.Message);
+    }
+
+    [Fact]
     public async Task DynamicResolver_RejectsUnknownConnectionReference()
     {
         var source = new MutableDynamicConfigurationSource(
