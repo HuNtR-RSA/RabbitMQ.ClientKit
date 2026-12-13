@@ -178,6 +178,62 @@ public sealed class RabbitMqDeliveryHandleTests
     }
 
     [Fact]
+    public async Task ReplaceAndAckAsync_Typed_WithOnlyDeliverAt_RejectsBeforeTopologyPublishOrSettlement()
+    {
+        var channel = Substitute.For<IChannel>();
+        channel.IsOpen.Returns(true);
+        var serializer = Substitute.For<IRabbitMqSerializer>();
+        serializer.Serialize(Arg.Any<TestMessage>()).Returns(new byte[] { 1, 2, 3 });
+        var handle = new RabbitMqDeliveryHandle(channel, deliveryTag: 42, serializer);
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => handle.ReplaceAndAckAsync(
+            new TestMessage { Value = "replacement" },
+            CreateDeliverAtOnlyOptions()));
+
+        Assert.Contains("AMQP 1.0", ex.Message);
+        await AssertNothingHappenedAsync(channel, handle);
+    }
+
+    [Fact]
+    public async Task ReplaceAndAckAsync_Raw_WithOnlyDeliverAt_RejectsBeforeTopologyPublishOrSettlement()
+    {
+        var channel = Substitute.For<IChannel>();
+        channel.IsOpen.Returns(true);
+        var handle = new RabbitMqDeliveryHandle(channel, deliveryTag: 42, Substitute.For<IRabbitMqSerializer>());
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => handle.ReplaceAndAckAsync(
+            new ReadOnlyMemory<byte>([1, 2, 3]),
+            CreateDeliverAtOnlyOptions()));
+
+        Assert.Contains("AMQP 1.0", ex.Message);
+        await AssertNothingHappenedAsync(channel, handle);
+    }
+
+    private static RabbitMqPublishOptions CreateDeliverAtOnlyOptions()
+        => new()
+        {
+            QueueName = "dest-queue",
+            DeliverAt = DateTimeOffset.UtcNow.AddHours(1),
+            Topology = new RabbitMqTopologyOptions
+            {
+                Queue = new RabbitMqQueueOptions { Name = "dest-queue", Durable = true }
+            }
+        };
+
+    private static async Task AssertNothingHappenedAsync(IChannel channel, RabbitMqDeliveryHandle handle)
+    {
+        Assert.False(handle.IsSettled);
+        await channel.DidNotReceive().QueueDeclareAsync(
+            Arg.Any<string>(), Arg.Any<bool>(), Arg.Any<bool>(), Arg.Any<bool>(),
+            Arg.Any<IDictionary<string, object?>>(), Arg.Any<bool>(), Arg.Any<bool>(), Arg.Any<CancellationToken>());
+        await channel.DidNotReceive().BasicPublishAsync(
+            Arg.Any<string>(), Arg.Any<string>(), Arg.Any<bool>(), Arg.Any<BasicProperties>(),
+            Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>());
+        await channel.DidNotReceive().BasicAckAsync(Arg.Any<ulong>(), Arg.Any<bool>(), Arg.Any<CancellationToken>());
+        await channel.DidNotReceive().BasicNackAsync(Arg.Any<ulong>(), Arg.Any<bool>(), Arg.Any<bool>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task DelayRetryAsync_OnAmqp091Handle_ThrowsProtocolMismatchWithoutNacking()
     {
         var channel = Substitute.For<IChannel>();

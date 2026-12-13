@@ -123,6 +123,57 @@ public sealed class DynamicConfigurationTests
     }
 
     [Fact]
+    public async Task AddDynamicRabbitMqClientKit_BindsDeliverAtWithOffset_WithoutDelay()
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["RabbitMq:DefaultConnection:HostName"] = "default-rabbit",
+                ["RabbitMq:Producers:0:Name"] = "scheduled",
+                ["RabbitMq:Producers:0:Publish:QueueName"] = "orders.scheduled",
+                ["RabbitMq:Producers:0:Publish:DeliverAt"] = "2035-06-07T08:09:10.123+02:00"
+            })
+            .Build();
+
+        var services = new ServiceCollection();
+        services.AddDynamicRabbitMqClientKit(configuration.GetSection("RabbitMq"));
+
+        await using var provider = services.BuildServiceProvider();
+
+        var resolver = provider.GetRequiredService<IRabbitMqDynamicEndpointResolver>();
+        var registration = await resolver.GetProducer("scheduled").GetRegistrationAsync();
+
+        var expected = new DateTimeOffset(2035, 6, 7, 8, 9, 10, 123, TimeSpan.FromHours(2));
+        Assert.Equal(expected, registration.Options.DeliverAt);
+        Assert.Equal(TimeSpan.FromHours(2), registration.Options.DeliverAt!.Value.Offset);
+        Assert.Null(registration.Options.Delay);
+    }
+
+    [Fact]
+    public async Task AddDynamicRabbitMqClientKit_MalformedDeliverAt_FailsBindingInsteadOfBeingIgnored()
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["RabbitMq:DefaultConnection:HostName"] = "default-rabbit",
+                ["RabbitMq:Producers:0:Name"] = "scheduled",
+                ["RabbitMq:Producers:0:Publish:QueueName"] = "orders.scheduled",
+                ["RabbitMq:Producers:0:Publish:DeliverAt"] = "not-a-timestamp"
+            })
+            .Build();
+
+        var services = new ServiceCollection();
+        services.AddDynamicRabbitMqClientKit(configuration.GetSection("RabbitMq"));
+        await using var provider = services.BuildServiceProvider();
+
+        var resolver = provider.GetRequiredService<IRabbitMqDynamicEndpointResolver>();
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await resolver.GetProducer("scheduled").GetRegistrationAsync());
+
+        Assert.Contains("not-a-timestamp", exception.Message);
+    }
+
+    [Fact]
     public async Task DynamicResolver_RejectsUnknownConnectionReference()
     {
         var source = new MutableDynamicConfigurationSource(

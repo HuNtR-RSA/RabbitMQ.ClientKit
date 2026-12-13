@@ -8,8 +8,8 @@
     <RootNamespace>RabbitMQ.ClientKit.DynamicConfiguration</RootNamespace>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <PackageId>RabbitMQ.ClientKit.DynamicConfiguration</PackageId>
-    <Version>3.0.0</Version>
-    <PackageVersion>3.0.0</PackageVersion>
+    <Version>3.0.1</Version>
+    <PackageVersion>3.0.1</PackageVersion>
     <Authors>Colin Campbell</Authors>
     <PackageProjectUrl>https://github.com/HuNtR-RSA/RabbitMQ.ClientKit</PackageProjectUrl>
     <RepositoryUrl>https://github.com/HuNtR-RSA/RabbitMQ.ClientKit</RepositoryUrl>
@@ -20,7 +20,7 @@
     <Description>Optional dynamic and reloadable RabbitMQ configuration support for RabbitMQ.ClientKit.</Description>
     <PackageTags>rabbitmq;amqp;messaging;dynamic;configuration;client;toolkit</PackageTags>
     <PackageReadmeFile>README.md</PackageReadmeFile>
-    <PackageReleaseNotes>Ships with RabbitMQ.ClientKit 3.0.0 (net10.0 only). Dynamic configuration binds the new ThrowOnUnroutable, MaxRequeueAttempts and RequeueWarningThreshold options.</PackageReleaseNotes>
+    <PackageReleaseNotes>3.0.1: fixes dynamic configuration dropping DeliverAt (a producer configured with DeliverAt and no Delay published immediately); DeliverAt is now copied into the publish options. Ships with RabbitMQ.ClientKit 3.0.1 (net10.0 only). 3.0.0: Dynamic configuration binds the new ThrowOnUnroutable, MaxRequeueAttempts and RequeueWarningThreshold options.</PackageReleaseNotes>
   </PropertyGroup>
 
   <ItemGroup>

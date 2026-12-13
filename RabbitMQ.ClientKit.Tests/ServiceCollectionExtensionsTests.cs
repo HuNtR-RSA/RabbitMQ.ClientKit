@@ -366,6 +366,54 @@ public sealed class ServiceCollectionExtensionsTests
         Assert.Same(provider.GetRequiredKeyedService<RabbitMqConsumer>("billing"), billingConsumer.Consumer);
     }
 
+    [Theory]
+    [InlineData("2035-06-07T08:09:10.123Z", 0)]
+    [InlineData("2035-06-07T08:09:10.123+02:00", 2)]
+    [InlineData("2035-06-07T08:09:10.123-05:30", -5)]
+    public void AddRabbitMqClientKit_BindsDeliverAtWithZOrOffset_WithoutDelay(string value, int offsetHours)
+    {
+        var services = new ServiceCollection();
+        services.AddRabbitMqClientKit(CreateDeliverAtConfiguration(value).GetSection("RabbitMq"));
+        using var provider = services.BuildServiceProvider();
+
+        var options = provider.GetRequiredService<IRabbitMqConfigurationRegistry>()
+            .GetRequiredProducer("scheduled").Options;
+
+        var expected = DateTimeOffset.Parse(value, System.Globalization.CultureInfo.InvariantCulture);
+        Assert.Equal(expected, options.DeliverAt);
+        Assert.Equal(expected.Offset, options.DeliverAt!.Value.Offset);
+        Assert.Equal(offsetHours, (int)options.DeliverAt.Value.Offset.TotalHours);
+        Assert.Null(options.Delay);
+    }
+
+    [Fact]
+    public void AddRabbitMqClientKit_MalformedDeliverAt_FailsBindingInsteadOfBeingIgnored()
+    {
+        var configuration = CreateDeliverAtConfiguration("not-a-timestamp");
+        var services = new ServiceCollection();
+
+        var ex = Assert.ThrowsAny<Exception>(() =>
+        {
+            services.AddRabbitMqClientKit(configuration.GetSection("RabbitMq"));
+            using var provider = services.BuildServiceProvider();
+            provider.GetRequiredService<IRabbitMqConfigurationRegistry>()
+                .GetRequiredProducer("scheduled");
+        });
+
+        Assert.Contains("not-a-timestamp", ex.ToString());
+    }
+
+    private static IConfigurationRoot CreateDeliverAtConfiguration(string deliverAt)
+        => new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["RabbitMq:DefaultConnection:HostName"] = "default-rabbit",
+                ["RabbitMq:Producers:0:Name"] = "scheduled",
+                ["RabbitMq:Producers:0:Publish:QueueName"] = "orders.scheduled",
+                ["RabbitMq:Producers:0:Publish:DeliverAt"] = deliverAt
+            })
+            .Build();
+
     [Fact]
     public void AddRabbitMqClientKit_RejectsUnknownConnectionReferences()
     {
